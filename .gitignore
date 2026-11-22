@@ -1,0 +1,9 @@
+node_modules/
+dist/
+*.zip
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+test/e2e/.profile/
+test/e2e/output/

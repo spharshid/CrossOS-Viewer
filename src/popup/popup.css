@@ -1,0 +1,44 @@
+:root {
+  --bg: #ffffff; --fg: #111827; --muted: #6b7280; --border: #e5e7eb; --panel: #f9fafb;
+  --primary: #2563eb; --primary-fg: #ffffff; --warn-bg: #fff7ed; --warn-fg: #9a3412;
+  --err-bg: #fef2f2; --err-fg: #b91c1c; --info-bg: #eff6ff; --info-fg: #1e40af;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #111827; --fg: #f3f4f6; --muted: #9ca3af; --border: #374151; --panel: #1f2937;
+    --warn-bg: #431407; --warn-fg: #fdba74; --err-bg: #450a0a; --err-fg: #fca5a5; --info-bg: #172554; --info-fg: #bfdbfe;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  width: 360px; margin: 0; padding: 12px 14px; background: var(--bg); color: var(--fg);
+  font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+header { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+h1 { font-size: 15px; margin: 0; flex: 1; }
+.pill { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; }
+.pill-off { background: var(--panel); color: var(--muted); border: 1px solid var(--border); }
+.pill-mac { background: #4b5563; color: #fff; }
+.pill-windows { background: #2563eb; color: #fff; }
+section { border-top: 1px solid var(--border); padding: 10px 0; }
+section.row { padding: 8px 0; }
+.section-title { display: block; font-weight: 600; margin-bottom: 6px; }
+select {
+  width: 100%; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px;
+  background: var(--bg); color: var(--fg); font: inherit;
+}
+.check { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.hint { color: var(--muted); font-size: 11.5px; margin: 6px 0 0; }
+code { font-size: 11px; }
+.notice { border-radius: 6px; padding: 7px 9px; margin: 8px 0; font-size: 12px; background: var(--info-bg); color: var(--info-fg); }
+.notice-warn { background: var(--warn-bg); color: var(--warn-fg); }
+.notice-error { background: var(--err-bg); color: var(--err-fg); }
+.notice ul { margin: 4px 0 0; padding-left: 16px; }
+.actions { display: flex; gap: 8px; margin-top: 4px; }
+button { flex: 1; padding: 8px; border-radius: 6px; font: inherit; font-weight: 600; cursor: pointer; border: 1px solid transparent; }
+button.primary { background: var(--primary); color: var(--primary-fg); }
+button.secondary { background: var(--bg); color: var(--fg); border-color: var(--border); }
+button:disabled { opacity: 0.5; cursor: default; }
+footer { margin-top: 10px; border-top: 1px solid var(--border); padding-top: 8px; }
+.host { margin: 0; font-size: 11.5px; color: var(--muted); }

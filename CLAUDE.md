@@ -1,0 +1,36 @@
+# CLAUDE.md: CrossOS Viewer
+
+Context for AI coding sessions (Claude Code in VS Code, claude.ai, etc.). Read this first, then `docs/PLAN.md` for requirements and `docs/SPIKES.md` for verified findings.
+
+## What this is
+A general-purpose Manifest V3 Chrome extension that makes one tab behave as if it were running on another machine: macOS or Windows identity, a profile-driven regional layer (timezone, locale, clock) and, in upcoming milestones, screen geometry, scrollbars, display modes, keyboard modifiers and fonts. For any frontend developer or QA who needs to check that functionality, CSS, animation and UI work on both macOS and Windows, and to reproduce a teammate's machine without that teammate. Keep features general: the timezone bug in PLAN §1 is background, not the focus.
+
+## Key decisions (don't undo without discussing)
+- **Zero configuration (PLAN §5.0):** the popup is a profile list + Apply/Stop, never value fields. Built-in presets set only what the OS decides; per-machine settings (timezone, locale, clock, …) come only from captured/imported profiles (`SimulationRequest.regional`).
+- **Engine = Chrome DevTools Protocol via `chrome.debugger`**, per tab. Not declarativeNetRequest + content scripts: CDP keeps headers, `navigator`, client hints, `Intl` and (later) media queries consistent and avoids document_start races. Accepted cost: the "started debugging this browser" infobar.
+- One `setUserAgentOverride` call drives the UA header, `navigator.userAgent/platform`, `userAgentData` and `Sec-CH-UA-*`. Brands/versions always come from the **real** browser (`ua.ts`), and only OS fields change.
+- Re-apply = detach + attach, so no stale override survives.
+- Child targets (cross-site iframes, workers) use flat auto-attach (`Target.setAutoAttach {flatten, waitForDebuggerOnStart}`, Chrome 125+). Auto-attach is **not recursive**, so it is re-enabled on each iframe child. Children always get `Runtime.runIfWaitingForDebugger` in a `finally`.
+- Workers ignore the UA override's `platform` → patched with `Runtime.evaluate` while paused (verified, SPIKES S3).
+- Locale → ICU format (`en_GB`). Clock = ICU keyword `@hours=h12|h23` (verified, S1). `acceptLanguage` is a plain list (`en-GB,en`); Chrome adds the q-values.
+- `isAttached()` checks *our* session via a no-op command, because `getTargets().attached` is true for DevTools/Puppeteer too.
+- State: `chrome.storage.session` (per tab) + in-memory cache. Service-worker listeners are registered synchronously at top level.
+- Build: esbuild (`scripts/build.mjs`), TypeScript strict, no UI framework. `minimum_chrome_version` 125.
+
+## Commands
+- `npm run build` / `npm run dev` (watch) → `dist/` (Load unpacked)
+- `npm test` (Vitest, `test/unit`), `npm run typecheck`
+- `npm run test:e2e`: real Chrome + extension (needs Chrome for Testing; branded Chrome 137+ ignores `--load-extension`). Must stay green.
+
+## Conventions
+- Pure logic goes in `src/shared/` with unit tests. Chrome-API code goes in `src/background/`.
+- Every override layer fails independently: record the error in `state.errors` / `state.children.failures`, never abort the whole apply.
+- New CDP methods: check they exist in `devtools-protocol` and that the domain is allowed for `chrome.debugger`. Wrap experimental ones in try/catch with a fallback.
+- Add an E2E check in `test/e2e/run.mjs` for every user-visible behaviour, and record new findings in `docs/SPIKES.md`.
+
+## Roadmap status
+- ✅ **M1**: OS identity, regional layer in the engine (profile-driven, no popup fields), popup, badge, iframes + workers, E2E.
+- **Scope rule:** the extension switches the environment; the developer inspects the result in DevTools. No value fields in the popup, no bug-hunting modes (Trap Mode was removed), no demo/comparison pages: `test/fixtures` exists only for E2E.
+- ⏭ **M2**: screen geometry (`Emulation.setDeviceMetricsOverride`, presets PLAN §5.3), scrollbars (spike S2), display modes (`setEmulatedMedia`).
+- **M3**: capture this machine (all layers incl. regional), import/export + profile list in the popup, popups/OAuth windows inherit the profile.
+- **M4**: Ctrl⇄Cmd mapping (`Page.addScriptToEvaluateOnNewDocument` patch bundle), font aliasing (Inter/Selawik), diagnostics side panel, Playwright export.

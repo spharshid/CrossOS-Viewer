@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>CrossOS Viewer · Environment probe</title>
+<script src="probe.js"></script>
+<script>
+  // Read as early as possible, like a framework bundle would at module-evaluation time.
+  window.__earlyPlatform = navigator.platform;
+</script>
+<style>
+  body { font: 14px/1.4 system-ui, sans-serif; margin: 24px; max-width: 1100px; }
+  table { border-collapse: collapse; width: 100%; font: 12.5px ui-monospace, monospace; }
+  th, td { border: 1px solid #ddd; padding: 4px 6px; text-align: left; vertical-align: top; word-break: break-all; }
+  th { background: #f3f4f6; }
+  td.diff { background: #fef3c7; }
+  iframe { width: 100%; height: 48px; border: 1px dashed #aaa; }
+</style>
+</head>
+<body>
+<h1>Environment probe</h1>
+<p>Shows what the page, a cross-site iframe and a Web Worker see. Highlighted cells differ from the main page.</p>
+<table id="table"><thead><tr><th>Field</th><th>Main page</th><th>Cross-site iframe</th><th>Worker</th></tr></thead><tbody></tbody></table>
+<h3>Cross-site iframe</h3>
+<iframe id="frame"></iframe>
+<script>
+  const port = Number(location.port || 80);
+  const frameOrigin = `http://127.0.0.1:${port + 1}`;
+  document.getElementById('frame').src = `${frameOrigin}/frame.html`;
+
+  const pick = (h) => h && !h.error ? {
+    'header user-agent': h['user-agent'],
+    'header sec-ch-ua-platform': h['sec-ch-ua-platform'],
+    'header sec-ch-ua-platform-version': h['sec-ch-ua-platform-version'] ?? '(not sent)',
+    'header accept-language': h['accept-language'],
+  } : { headers: JSON.stringify(h) };
+
+  const frameP = new Promise((resolve) => {
+    addEventListener('message', (e) => { if (e.data?.source === 'crossos-frame') resolve(e.data); });
+    setTimeout(() => resolve({ env: { error: 'timeout' }, headers: null }), 8000);
+  });
+  const workerP = new Promise((resolve) => {
+    const w = new Worker('probe-worker.js');
+    w.onmessage = (e) => resolve(e.data);
+    w.onerror = (e) => resolve({ env: { error: String(e.message) }, headers: null });
+    setTimeout(() => resolve({ env: { error: 'timeout' }, headers: null }), 8000);
+  });
+  const mainP = (async () => ({
+    env: { ...(await collectEnvironment()), earlyPlatform: window.__earlyPlatform },
+    headers: await (await fetch('/echo')).json(),
+  }))();
+
+  window.__probe = Promise.all([mainP, frameP, workerP]).then(([main, frame, worker]) => {
+    const rows = {};
+    const add = (col, obj) => { for (const [k, v] of Object.entries(obj)) (rows[k] ??= {})[col] = v; };
+    add('main', main.env); add('main', pick(main.headers));
+    add('frame', frame.env); add('frame', pick(frame.headers));
+    add('worker', worker.env); add('worker', pick(worker.headers));
+    const tbody = document.querySelector('#table tbody');
+    for (const [field, cols] of Object.entries(rows)) {
+      const tr = document.createElement('tr');
+      tr.innerHTML = `<th>${field}</th>`;
+      for (const c of ['main', 'frame', 'worker']) {
+        const td = document.createElement('td');
+        td.textContent = cols[c] === undefined ? '—' : String(cols[c]);
+        if (c !== 'main' && cols[c] !== undefined && cols.main !== undefined && cols[c] !== cols.main) td.className = 'diff';
+        tr.appendChild(td);
+      }
+      tbody.appendChild(tr);
+    }
+    return { main, frame, worker };
+  });
+</script>
+</body>
+</html>

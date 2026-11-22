@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>CrossOS Viewer</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header>
+    <img src="icons/icon32.png" alt="" width="20" height="20" />
+    <h1>CrossOS Viewer</h1>
+    <span id="status" class="pill pill-off">Off</span>
+  </header>
+
+  <div id="blocked" class="notice notice-warn" hidden></div>
+  <div id="stopped" class="notice" hidden></div>
+
+  <form id="form">
+    <section>
+      <label class="section-title" for="identity">Operating system</label>
+      <select id="identity"></select>
+      <p class="hint">Changes the OS that the page and API requests see: the User-Agent, <code>navigator.platform</code> and the platform client hints.</p>
+    </section>
+
+    <section class="row">
+      <label class="check"><input type="checkbox" id="reload" checked /> Reload tab after applying</label>
+    </section>
+
+    <div id="error" class="notice notice-error" hidden></div>
+    <div id="warnings" class="notice notice-warn" hidden></div>
+
+    <div class="actions">
+      <button type="submit" id="apply" class="primary">Apply to this tab</button>
+      <button type="button" id="stop" class="secondary" disabled>Stop</button>
+    </div>
+  </form>
+
+  <footer>
+    <p id="host" class="host"></p>
+    <p class="hint">While this is on, Chrome shows a "started debugging this browser" bar. Clicking <em>Cancel</em> on that bar stops the simulation.</p>
+  </footer>
+  <script src="popup.js"></script>
+</body>
+</html>

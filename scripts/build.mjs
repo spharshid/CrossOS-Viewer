@@ -1,0 +1,52 @@
+// Build script: bundles the extension into dist/ (load dist/ via chrome://extensions → Load unpacked).
+// Usage: node scripts/build.mjs [--watch]
+import * as esbuild from 'esbuild';
+import { cp, mkdir, rm } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const dist = path.join(root, 'dist');
+const watch = process.argv.includes('--watch');
+
+async function copyStatic() {
+  await mkdir(dist, { recursive: true });
+  await cp(path.join(root, 'public'), dist, { recursive: true });
+  await cp(path.join(root, 'src/popup/popup.html'), path.join(dist, 'popup.html'));
+  await cp(path.join(root, 'src/popup/popup.css'), path.join(dist, 'popup.css'));
+}
+
+const common = {
+  bundle: true,
+  target: 'chrome125',
+  sourcemap: watch ? 'inline' : false,
+  minify: false,
+  logLevel: 'info',
+  legalComments: 'none',
+};
+
+const builds = [
+  { ...common, entryPoints: [path.join(root, 'src/background/index.ts')], outfile: path.join(dist, 'background.js'), format: 'esm' },
+  { ...common, entryPoints: [path.join(root, 'src/popup/popup.ts')], outfile: path.join(dist, 'popup.js'), format: 'iife' },
+];
+
+const copyPlugin = {
+  name: 'copy-static',
+  setup(build) {
+    build.onEnd(async () => { await copyStatic(); });
+  },
+};
+
+await rm(dist, { recursive: true, force: true });
+await copyStatic();
+
+if (watch) {
+  for (const b of builds) {
+    const ctx = await esbuild.context({ ...b, plugins: [copyPlugin] });
+    await ctx.watch();
+  }
+  console.log('Watching for changes… (reload the extension in chrome://extensions after background changes)');
+} else {
+  await Promise.all(builds.map((b) => esbuild.build(b)));
+  console.log(`Built to ${path.relative(process.cwd(), dist) || 'dist'}/`);
+}

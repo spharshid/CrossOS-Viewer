@@ -1,0 +1,15 @@
+<!doctype html>
+<meta charset="utf-8" />
+<script src="probe.js"></script>
+<body style="font: 12px monospace; margin: 4px">
+<pre id="out">collecting…</pre>
+<script>
+  (async () => {
+    const env = await collectEnvironment();
+    let headers = null;
+    try { headers = await (await fetch('/echo')).json(); } catch (e) { headers = { error: String(e) }; }
+    document.getElementById('out').textContent = `${location.origin}\nplatform=${env.platform}  tz=${env.timeZone}  locale=${env.intlLocale}`;
+    parent.postMessage({ source: 'crossos-frame', env, headers }, '*');
+  })();
+</script>
+</body>
