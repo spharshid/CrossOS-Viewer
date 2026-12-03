@@ -171,7 +171,7 @@ Timezone, locale and clock are per-machine user settings, not OS behaviour, so b
 ### 5.6 Display modes (M2)
 - **FR-6.1** `forced-colors`, `prefers-color-scheme`, `prefers-reduced-motion` via `Emulation.setEmulatedMedia`. These are per-machine user settings (Windows only uses forced colours when the user turns on a high-contrast theme), so per §5.0 they are a **profile layer** set by captured profiles (M3), not by built-in presets. Engine shipped in M2.
 
-### 5.7 Modifier-key mapping (M3)
+### 5.7 Modifier-key mapping (M4, ✅)
 - **FR-7.1** Option (default on when host OS ≠ target OS):
   - Windows host → Mac target: physical **Ctrl** reports `metaKey:true, ctrlKey:false`. The Ctrl key itself reports `key:"Meta"`, `code:"MetaLeft/Right"`.
   - Mac host → Windows target: physical **Cmd** reports `ctrlKey:true, metaKey:false`. The Cmd key itself reports `key:"Control"`, `code:"ControlLeft/Right"`.
@@ -180,17 +180,17 @@ Timezone, locale and clock are per-machine user settings, not OS behaviour, so b
 - **FR-7.3** Browser-native behaviour stays host-native (Ctrl+C still copies on Windows). Documented.
   - AC: Real keypresses sent via CDP `Input.dispatchKeyEvent` produce the mapped properties with `isTrusted === true`.
 
-### 5.8 Font approximation (M4)
+### 5.8 Font approximation (M4, ✅)
 - **FR-8.1** Mac on Windows: alias `-apple-system`, `BlinkMacSystemFont`, `"SF Pro Text"`, `"SF Pro Display"`, `"Helvetica Neue"` → bundled **Inter** (OFL).
 - **FR-8.2** Windows on Mac: alias `"Segoe UI"` → bundled **Selawik** (OFL, designed as a metric-compatible Segoe UI fallback). Try to shadow `-apple-system`/`BlinkMacSystemFont` (spike S4).
-- **FR-8.3** Optional "use local font" field (for devs who have a font installed locally). SF Pro is never bundled (Apple licence).
+- **FR-8.3** ~~Optional "use local font" field~~ Dropped: it is a value field, which §5.0 rules out. SF Pro is never bundled (Apple licence).
 - **FR-8.4** Diagnostics warns when the page's font stack resolves via the `system-ui` keyword (can't be aliased).
 
 ### 5.9 Profiles, capture, diagnostics (M3–M4)
-- **FR-9.1** (M4) **Environment report**: a side panel shows what the page sees (Appendix A fields) per frame, with ✅/⚠️ against the active profile, plus "Copy as Markdown" for bug tickets.
+- **FR-9.1** (M4, ✅ main frame) **Environment report**: a side panel shows what the page sees (Appendix A fields) per frame, with ✅/⚠️ against the active profile, plus "Copy as Markdown" for bug tickets.
 - **FR-9.2** (M3, ✅) **Capture this machine**: one click runs the same probe on the *host* (no overrides) and saves it as a profile, including OS identity and UA-CH values, timezone, locale, hour cycle, measured viewport, screen/avail, DPR, scrollbar mode/width, display preferences and resolved fonts. The person capturing needs no knowledge of what matters.
 - **FR-9.3** (M3, ✅) Import/export profile JSON (file and copy/paste), so a profile can travel in a bug ticket or chat. Teams can keep a shared folder of their real machines' profiles. Presets are read-only.
-- **FR-9.4** (M4) Export a profile as a Playwright `use` block: `viewport`, `deviceScaleFactor`, `userAgent`, `locale`, `timezoneId`, `colorScheme`, `forcedColors`.
+- **FR-9.4** (M4, ✅) Export a profile as a Playwright `use` block: `viewport`, `deviceScaleFactor`, `userAgent`, `locale`, `timezoneId`, `colorScheme`, `forcedColors`.
 
 ### 5.10 UI (M1 → M4)
 - **Popup (M1):** profile list (built-in macOS / Windows presets) / Apply & reload / Stop. No value fields, ever (§5.0).
@@ -350,7 +350,7 @@ Assumes **one developer**, full-time. Estimates include tests. Each milestone en
 | 6 | Playwright export |
 | 7 | Hardening on Chrome Beta + Edge, docs, release v1.0 |
 
-**Exit:** FR-7.x, FR-8.x, FR-9.1, FR-9.4.
+**Exit:** FR-7.x, FR-8.x, FR-9.1, FR-9.4. ✅ Done (v1.0); FR-9.1 reports the main frame only.
 
 ### Later / optional (only if the debugger infobar becomes a real adoption problem)
 - **No-debugger mode:** `declarativeNetRequest` headers + `chrome.userScripts` MAIN-world patches (config embedded in code, so the read is synchronous) + `tabs.setZoom` for viewport width. It is URL-scoped, not per-tab. It can't override timezone/locale for real (only JS-level patches of `Date`/`Intl`, which are fragile), so it is **lower fidelity**. Estimate: ~1.5 weeks.

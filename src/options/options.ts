@@ -1,5 +1,6 @@
 // Manage profiles: import (file or paste), export, rename, delete. Import lives here and not in the
 // popup because Chrome closes the popup as soon as a file dialog opens.
+import { playwrightConfig } from '../shared/playwright';
 import { exportProfile, profileFileName } from '../shared/profile';
 import type { MachineProfile, Message, ProfileResponse } from '../shared/types';
 
@@ -70,6 +71,11 @@ async function render() {
     actions.append(button('Copy', async () => {
       await navigator.clipboard.writeText(exportProfile(p));
       notice('info', `Copied "${p.name}" to the clipboard.`);
+    }));
+    actions.append(button('Playwright', async () => {
+      const major = navigator.userAgent.match(/Chrome\/(\d+)/)?.[1] ?? '0';
+      await navigator.clipboard.writeText(playwrightConfig(p, major));
+      notice('info', `Copied a Playwright "use" block for "${p.name}". Paste it into a project in playwright.config.ts.`);
     }));
     if (p.captured) {
       actions.append(button('Delete', async () => {

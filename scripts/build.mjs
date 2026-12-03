@@ -16,6 +16,17 @@ async function copyStatic() {
   await cp(path.join(root, 'src/popup/popup.css'), path.join(dist, 'popup.css'));
   await cp(path.join(root, 'src/options/options.html'), path.join(dist, 'options.html'));
   await cp(path.join(root, 'src/options/options.css'), path.join(dist, 'options.css'));
+  await cp(path.join(root, 'src/panel/panel.html'), path.join(dist, 'panel.html'));
+  // System-font stand-in (Inter, SIL OFL 1.1), aliased to the Mac system-font names (src/shared/fonts.ts).
+  const inter = path.join(root, 'node_modules/@fontsource-variable/inter');
+  await mkdir(path.join(dist, 'fonts'), { recursive: true });
+  for (const subset of ['latin', 'latin-ext']) {
+    for (const style of ['normal', 'italic']) {
+      const file = `inter-${subset}-wght-${style}.woff2`;
+      await cp(path.join(inter, 'files', file), path.join(dist, 'fonts', file));
+    }
+  }
+  await cp(path.join(inter, 'LICENSE'), path.join(dist, 'fonts', 'Inter-LICENSE.txt'));
 }
 
 const common = {
@@ -31,6 +42,7 @@ const builds = [
   { ...common, entryPoints: [path.join(root, 'src/background/index.ts')], outfile: path.join(dist, 'background.js'), format: 'esm' },
   { ...common, entryPoints: [path.join(root, 'src/popup/popup.ts')], outfile: path.join(dist, 'popup.js'), format: 'iife' },
   { ...common, entryPoints: [path.join(root, 'src/options/options.ts')], outfile: path.join(dist, 'options.js'), format: 'iife' },
+  { ...common, entryPoints: [path.join(root, 'src/panel/panel.ts')], outfile: path.join(dist, 'panel.js'), format: 'iife' },
 ];
 
 const copyPlugin = {

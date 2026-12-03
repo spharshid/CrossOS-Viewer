@@ -168,6 +168,17 @@ $('capture').addEventListener('click', async () => {
   }
 });
 
+$('diagnostics').addEventListener('click', async (e) => {
+  e.preventDefault();
+  try {
+    // Must run directly in the click handler: sidePanel.open needs the user gesture.
+    await chrome.sidePanel.open({ tabId });
+    window.close();
+  } catch (err) {
+    showError(err instanceof Error ? err.message : String(err));
+  }
+});
+
 $('manage').addEventListener('click', (e) => {
   e.preventDefault();
   void chrome.runtime.openOptionsPage();

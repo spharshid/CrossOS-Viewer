@@ -1,9 +1,12 @@
 // Orchestrates applying / stopping a simulation on a tab.
 import { acceptLanguageFor, toIcuLocale } from '../shared/locale';
+import { collectExpression, diagnose, type PageEnvironment, reportMarkdown } from '../shared/diagnostics';
+import { fontAliasCss, needsFontAlias } from '../shared/fonts';
+import { modifierSwapScript } from '../shared/keyboard-patch';
 import { CLASSIC_SCROLLBAR_CSS, deviceMetricsFor, fitScale, mediaFeaturesFor, styleInjectionScript } from '../shared/layout';
 import { resolveDisplay, resolveRegional } from '../shared/profile';
 import { regionalPatchScript } from '../shared/regional-patch';
-import type { HostInfo, MachineProfile, ResolvedSimulation, SimulationRequest, StatusResponse, TabState } from '../shared/types';
+import type { DiagnoseResponse, HostInfo, MachineProfile, ResolvedSimulation, SimulationRequest, StatusResponse, TabState } from '../shared/types';
 import { updateBadge } from './badge';
 import { type OverrideSet, applyOverrides, attach, detach, enableAutoAttach, isAttached, send, type Target } from './engine-cdp';
 import { getAllProfiles } from './profiles';
@@ -43,11 +46,19 @@ export function resolveRequest(request: SimulationRequest, profiles: MachineProf
   return { preset, regional: resolveRegional(regional), display: resolveDisplay(display) };
 }
 
-export function overrideSetFor(resolved: ResolvedSimulation, info: BrowserInfo, hostLocale: string, scale = 1): OverrideSet {
+/**
+ * @param fontBase URL of the extension's fonts/ folder, for the system-font stand-ins
+ */
+export function overrideSetFor(resolved: ResolvedSimulation, info: BrowserInfo, hostLocale: string, scale = 1, fontBase = 'fonts/'): OverrideSet {
   const { preset, regional: r } = resolved;
   const needsLocale = Boolean(r?.locale || r?.hourCycle);
+  const hostIsMac = info.host.platform === 'macOS';
+  const pageScripts: string[] = [];
   // CDP can force overlay scrollbars but not classic ones; a macOS host needs the CSS fallback.
-  const needsClassicCss = preset.scrollbars === 'classic' && info.host.platform === 'macOS';
+  if (preset.scrollbars === 'classic' && hostIsMac) pageScripts.push(styleInjectionScript(CLASSIC_SCROLLBAR_CSS));
+  if (needsFontAlias(preset.os, info.host.platform)) pageScripts.push(styleInjectionScript(fontAliasCss(preset.os, fontBase)));
+  // The primary shortcut modifier differs (Ctrl on Windows/Linux, ⌘ on Mac): swap them for real key presses.
+  if (hostIsMac !== (preset.os === 'mac')) pageScripts.push(modifierSwapScript());
   return {
     ua: buildOverride(info, preset, r?.locale ? acceptLanguageFor(r.locale) : undefined),
     timezone: r?.timezone ?? null,
@@ -56,7 +67,8 @@ export function overrideSetFor(resolved: ResolvedSimulation, info: BrowserInfo, 
     regionalFallback: r ? regionalPatchScript(r) : null,
     metrics: deviceMetricsFor(preset.geometry, preset.scrollbars, scale),
     media: mediaFeaturesFor(resolved.display),
-    documentScript: needsClassicCss ? styleInjectionScript(CLASSIC_SCROLLBAR_CSS) : null,
+    // ';' matters: the scripts are (…)() expressions, and a bare newline would make one call the next.
+    documentScript: pageScripts.length ? pageScripts.join(';\n') : null,
     hideFrameScrollbars: preset.scrollbars === 'overlay',
   };
 }
@@ -72,7 +84,7 @@ export async function applySimulation(tabId: number, request: SimulationRequest)
 
   const resolved = resolveRequest(request, await getAllProfiles());
   const scale = fitScale(resolved.preset.geometry.viewport, tabSize(tab));
-  const set = overrideSetFor(resolved, await getBrowserInfo(), (await getHostInfo()).locale, scale);
+  const set = overrideSetFor(resolved, await getBrowserInfo(), (await getHostInfo()).locale, scale, chrome.runtime.getURL('fonts/'));
 
   // Re-applying starts from a clean session so no stale override survives.
   if (await isAttached(tabId)) await detach(tabId);
@@ -121,7 +133,7 @@ export async function onChildAttached(source: Target, params: { sessionId: strin
     if (tabId === undefined) return;
     const state = await getTabState(tabId);
     if (!state) return;
-    const set = overrideSetFor(state.resolved, await getBrowserInfo(), (await getHostInfo()).locale, state.scale);
+    const set = overrideSetFor(state.resolved, await getBrowserInfo(), (await getHostInfo()).locale, state.scale, chrome.runtime.getURL('fonts/'));
     const { errors: errs } = await applyOverrides(child, set, type);
     if (type === 'worker' || type === 'shared_worker') {
       // Workers ignore the `platform` field of the UA override (verified in Chrome 153), so patch
@@ -208,6 +220,22 @@ export async function onDebuggerDetached(source: chrome.debugger.Debuggee, reaso
   await removeTabState(source.tabId);
   await updateBadge(source.tabId, null);
   if (reason !== 'target_closed') await recordStop(source.tabId, reason);
+}
+
+/** Environment report for a simulated tab: what the page sees vs what the profile should produce. */
+export async function diagnoseTab(tabId: number): Promise<DiagnoseResponse> {
+  const state = await getTabState(tabId);
+  if (!state || !(await isAttached(tabId))) return { ok: false, error: 'This tab is not simulated. Apply a machine in the popup first.' };
+  try {
+    const res = await send<{ result?: { value?: PageEnvironment }; exceptionDetails?: unknown }>({ tabId }, 'Runtime.evaluate', { expression: collectExpression(), returnByValue: true });
+    const env = res.result?.value;
+    if (res.exceptionDetails || !env) return { ok: false, error: 'Could not read the page. Wait for it to finish loading and refresh.' };
+    const rows = diagnose(env, state.resolved);
+    const chromeVersion = (await getBrowserInfo()).fullVersion;
+    return { ok: true, rows, profileName: state.resolved.preset.name, url: env.url, fallbacks: state.fallbacks, markdown: reportMarkdown(rows, state.resolved.preset.name, env.url, chromeVersion) };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
 }
 
 export async function getStatus(tabId: number): Promise<StatusResponse> {

@@ -125,7 +125,11 @@ export type Message =
   | { type: 'stop'; tabId: number; reload: boolean }
   | { type: 'getProfiles' }
   | { type: 'saveProfile'; profile: unknown }
-  | { type: 'deleteProfile'; id: string };
+  | { type: 'deleteProfile'; id: string }
+  | { type: 'diagnose'; tabId: number };
 
 export type ApplyResponse = { ok: true; state: TabState } | { ok: false; error: string };
 export type ProfileResponse = { ok: true; profile: MachineProfile } | { ok: false; error: string };
+export type DiagnoseResponse =
+  | { ok: true; rows: import('./diagnostics').ReportRow[]; profileName: string; url: string; fallbacks: string[]; markdown: string }
+  | { ok: false; error: string };

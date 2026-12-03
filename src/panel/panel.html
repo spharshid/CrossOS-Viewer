@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>CrossOS Viewer · Diagnostics</title>
+  <link rel="stylesheet" href="popup.css" />
+  <link rel="stylesheet" href="options.css" />
+</head>
+<body class="page panel">
+  <header>
+    <img src="icons/icon32.png" alt="" width="20" height="20" />
+    <h1>Environment report</h1>
+  </header>
+  <p class="hint">What this tab's page sees, compared with the active machine profile. Chromium engine: Safari is not simulated.</p>
+  <p id="profile" class="hint"></p>
+  <div id="error" class="notice notice-warn" hidden></div>
+  <table id="report" hidden>
+    <thead><tr><th></th><th>Field</th><th>Expected</th><th>Page sees</th></tr></thead>
+    <tbody></tbody>
+  </table>
+  <div class="actions">
+    <button type="button" id="refresh" class="secondary">Refresh</button>
+    <button type="button" id="copy" class="primary" disabled>Copy as Markdown</button>
+  </div>
+  <p id="copied" class="hint" hidden>Copied. Paste it into the bug ticket.</p>
+  <script src="panel.js"></script>
+</body>
+</html>

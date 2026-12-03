@@ -7,6 +7,9 @@
 <script>
   // Read as early as possible, like a framework bundle would at module-evaluation time.
   window.__earlyPlatform = navigator.platform;
+  // Real key presses from the E2E run (⌘/Ctrl mapping).
+  window.__keys = [];
+  addEventListener('keydown', (e) => window.__keys.push({ key: e.key, code: e.code, ctrl: e.ctrlKey, meta: e.metaKey, metaState: e.getModifierState('Meta'), trusted: e.isTrusted }));
 </script>
 <style>
   body { font: 14px/1.4 system-ui, sans-serif; margin: 24px; max-width: 1100px; }

@@ -70,6 +70,21 @@ try {
   check(m.env.mqMinWidth1440 === true, '@media (min-width: 1440px) matches');
   check(m.env.scrollbarWidth === 0, 'overlay scrollbars take no layout space (S2)', m.env.scrollbarWidth);
   console.log(`  ℹ fit-to-window scale: ${state.scale}`);
+  const hostIsMac = hostPlatform === 'MacIntel';
+  if (!hostIsMac) {
+    check(m.env.macFontAliased === true, 'Mac system font (-apple-system) resolves to the bundled Inter stand-in', m.env.macFontAliased);
+    await page.keyboard.down('Control');
+    await page.keyboard.press('KeyK');
+    await page.keyboard.up('Control');
+    await page.evaluate(() => dispatchEvent(new KeyboardEvent('keydown', { key: 'Control', code: 'ControlLeft', ctrlKey: true })));
+    const keys = await page.evaluate(() => window.__keys);
+    const down = keys.find((k) => k.trusted && k.code.endsWith('Left'));
+    const combo = keys.find((k) => k.trusted && k.key === 'k');
+    const synthetic = keys.find((k) => !k.trusted);
+    check(down?.key === 'Meta' && down?.code === 'MetaLeft', 'real Ctrl key reports as ⌘ (key "Meta", code "MetaLeft")', JSON.stringify(down));
+    check(combo?.meta === true && combo?.ctrl === false && combo?.metaState === true, 'Ctrl+K reports metaKey, not ctrlKey (isTrusted kept)', JSON.stringify(combo));
+    check(synthetic?.ctrl === true && synthetic?.key === 'Control', 'events created by the page are not remapped', JSON.stringify(synthetic));
+  }
   check(/Macintosh/.test(m.headers['user-agent']), 'User-Agent header is macOS');
   check(m.headers['sec-ch-ua-platform'] === '"macOS"', 'Sec-CH-UA-Platform header = "macOS"', m.headers['sec-ch-ua-platform']);
   const f = probe.frame;
@@ -110,6 +125,14 @@ try {
   const f2 = (await page.evaluate(() => window.__probe)).frame;
   check(f2.env.scrollbarWidth > 0, 'cross-site iframe: classic scrollbars again (no stale hidden state)', f2.env.scrollbarWidth);
   check(Object.keys(s2.errors).length === 0, 'no errors on re-apply', JSON.stringify(s2.errors));
+  if (hostPlatform.startsWith('Win')) {
+    await page.keyboard.down('Control');
+    await page.keyboard.press('KeyK');
+    await page.keyboard.up('Control');
+    const k2 = (await page.evaluate(() => window.__keys)).find((k) => k.key === 'k');
+    check(k2?.ctrl === true && k2?.meta === false, 'same OS as the host: Ctrl stays Ctrl', JSON.stringify(k2));
+    check(p2.env.macFontAliased === false, 'no Mac font alias for a Windows machine', p2.env.macFontAliased);
+  }
 
   // ---------------------------------------------------------------- 5. Capture this machine (popup UI)
   console.log('\n5. Capture this machine');
@@ -178,6 +201,25 @@ try {
   await popup3.goto(`chrome-extension://${extensionId}/popup.html?tabId=${tabId}`, { waitUntil: 'networkidle0' });
   check((await popup3.$eval('#fallback', (el) => !el.hidden)) === s3.fallbacks.includes('regional'), 'popup explains the JavaScript fallback when it is used');
   await popup3.close();
+
+  // ---------------------------------------------------------------- 7b. Diagnostics side panel
+  console.log('\n7b. Diagnostics (environment report)');
+  const report = await sw.evaluate((id) => globalThis.__crossos.diagnoseTab(id), tabId);
+  check(report.ok, 'report generated', report.error);
+  const differing = (report.rows ?? []).filter((r) => r.ok === false).map((r) => r.label);
+  // The probe page uses `font: system-ui`, which cannot be aliased: the report must say so, and nothing else may differ.
+  check(differing.length === 1 && differing[0] === 'Page font', 'every emulated field matches; only the system-ui font is flagged', JSON.stringify(differing));
+  check(/\| ✅ \| Timezone \| Asia\/Tokyo \| Asia\/Tokyo \|/.test(report.markdown ?? ''), 'Markdown report has the timezone row');
+  const panel = await browser.newPage();
+  const panelErrors = [];
+  panel.on('pageerror', (e) => panelErrors.push(String(e)));
+  await panel.goto(`chrome-extension://${extensionId}/panel.html?tabId=${tabId}`, { waitUntil: 'networkidle0' });
+  await panel.waitForSelector('#report:not([hidden]) tbody tr', { timeout: 5000 });
+  const panelRows = await panel.$$eval('#report tbody tr', (trs) => trs.map((tr) => tr.dataset.ok));
+  check(panelRows.length === report.rows.length && panelRows.filter((x) => x === 'false').length === 1, 'side panel renders the report', JSON.stringify(panelRows));
+  check(panelErrors.length === 0, 'side panel has no script errors', panelErrors.join('; '));
+  await panel.screenshot({ path: path.join(outDir, 'diagnostics.png'), fullPage: true });
+  await panel.close();
 
   // ---------------------------------------------------------------- 8. Popups inherit the profile
   console.log('\n8. A popup opened from the simulated tab inherits the profile');

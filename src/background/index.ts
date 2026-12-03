@@ -2,7 +2,7 @@
 import type { ApplyResponse, Message, ProfileResponse } from '../shared/types';
 import { updateBadge } from './badge';
 import {
-  applySimulation, forgetTab, getStatus, onChildAttached, onDebuggerDetached, onTabCreated, onTabUpdatedForInherit, onWindowResized, stopSimulation,
+  applySimulation, diagnoseTab, forgetTab, getStatus, onChildAttached, onDebuggerDetached, onTabCreated, onTabUpdatedForInherit, onWindowResized, stopSimulation,
 } from './controller';
 import { isAttached } from './engine-cdp';
 import { deleteProfile, getAllProfiles, saveProfile } from './profiles';
@@ -35,6 +35,8 @@ chrome.runtime.onMessage.addListener((msg: Message, _sender, sendResponse) => {
       case 'deleteProfile':
         await deleteProfile(msg.id);
         return { ok: true };
+      case 'diagnose':
+        return diagnoseTab(msg.tabId);
       default:
         return { ok: false, error: 'Unknown message' };
     }
@@ -85,4 +87,4 @@ void (async () => {
 })();
 
 // Test hook used by the end-to-end tests (test/e2e). Harmless in normal use.
-(globalThis as Record<string, unknown>).__crossos = { applySimulation, stopSimulation, getStatus, saveProfile, getAllProfiles };
+(globalThis as Record<string, unknown>).__crossos = { applySimulation, stopSimulation, getStatus, saveProfile, getAllProfiles, diagnoseTab };

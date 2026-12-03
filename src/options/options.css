@@ -13,3 +13,8 @@ td input { width: 100%; padding: 4px 6px; border: 1px solid var(--border); borde
 td.actions { white-space: nowrap; text-align: right; }
 td.actions button { flex: none; padding: 4px 10px; font-weight: 500; margin-left: 4px; }
 .builtin { color: var(--muted); font-size: 11.5px; margin-left: 6px; }
+body.panel { padding: 14px; }
+body.panel h1 { font-size: 16px; }
+body.panel table { font-size: 12px; margin: 8px 0 12px; }
+body.panel td:first-child { width: 22px; }
+body.panel tr[data-ok="false"] td { background: var(--warn-bg); color: var(--warn-fg); }

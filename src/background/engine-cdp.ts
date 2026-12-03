@@ -18,7 +18,7 @@ export interface OverrideSet {
   metrics: object | null;
   /** Emulation.setEmulatedMedia features. */
   media: { name: string; value: string }[] | null;
-  /** Script injected into every new document (e.g. classic scrollbars on an overlay host). */
+  /** Script injected into every new document: classic-scrollbar CSS, system-font stand-ins, ⌘/Ctrl mapping. */
   documentScript: string | null;
   /**
    * Overlay scrollbars for cross-site iframes: they don't inherit the page's scrollbarType, so their
@@ -126,7 +126,7 @@ export async function applyOverrides(target: Target, set: OverrideSet, targetTyp
     try {
       await injectScript(target, set.documentScript, targetType);
     } catch (e) {
-      errors.scrollbars = message(e);
+      errors.pageScripts = message(e);
     }
   }
   if (targetType !== 'page' && Object.keys(errors).length) {

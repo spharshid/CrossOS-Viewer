@@ -23,6 +23,8 @@ self.collectEnvironment = async function collectEnvironment() {
     prefersReducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
     forcedColors: matchMedia('(forced-colors: active)').matches,
   };
+  // A loaded @font-face for the Mac system-font name means the Inter stand-in is active.
+  if (typeof document !== 'undefined') doc.macFontAliased = (await document.fonts.load('16px -apple-system')).length > 0;
   return {
     ...doc,
     platform: nav.platform,

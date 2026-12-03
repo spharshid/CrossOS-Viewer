@@ -6,6 +6,9 @@ import { exportProfile, parseProfile, profileFileName } from '../../src/shared/p
 import { regionalPatchScript, type RegionalPatchConfig } from '../../src/shared/regional-patch';
 import type { MachineProfile, ResolvedSimulation, TabState } from '../../src/shared/types';
 import vm from 'node:vm';
+import { diagnose, reportMarkdown, type PageEnvironment } from '../../src/shared/diagnostics';
+import { MAC_SYSTEM_FAMILIES, WINDOWS_SYSTEM_FAMILIES, fontAliasCss, needsFontAlias } from '../../src/shared/fonts';
+import { playwrightConfig } from '../../src/shared/playwright';
 import { buildOverride, buildUserAgent, type BrowserInfo } from '../../src/background/ua';
 import { resolveRequest, overrideSetFor, cannotAttachReason } from '../../src/background/controller';
 import { badgeFor } from '../../src/background/badge';
@@ -20,6 +23,7 @@ const info: BrowserInfo = {
   host: { platform: 'Linux', platformVersion: '6.8.0', architecture: 'x86', bitness: '64', model: '', wow64: false },
 };
 const macHost: BrowserInfo = { ...info, host: { ...info.host, platform: 'macOS' } };
+const winHost: BrowserInfo = { ...info, host: { ...info.host, platform: 'Windows' } };
 const mbp = findPreset('mbp-14')!;
 const win = findPreset('win-14-fhd-150')!;
 const resolved = (preset = mbp, extra: Partial<ResolvedSimulation> = {}): ResolvedSimulation => ({ preset, regional: null, display: null, ...extra });
@@ -139,7 +143,7 @@ describe('request resolution', () => {
     expect(overrideSetFor(resolved(win), info, 'en-US').hideFrameScrollbars).toBe(false);
   });
   it('injects classic scrollbars only for Windows presets on a macOS host', () => {
-    expect(overrideSetFor(resolved(win), info, 'en-US').documentScript).toBeNull();
+    expect(overrideSetFor(resolved(win), winHost, 'en-US').documentScript).toBeNull();
     expect(overrideSetFor(resolved(mbp), macHost, 'en-US').documentScript).toBeNull();
     expect(overrideSetFor(resolved(win), macHost, 'en-US').documentScript).toContain(JSON.stringify(CLASSIC_SCROLLBAR_CSS));
   });
@@ -232,5 +236,112 @@ describe('regional fallback (Date/Intl patch)', () => {
     expect(inRealm(tokyo, 'new Intl.DateTimeFormat() instanceof Intl.DateTimeFormat')).toBe(true);
     // Installed twice (runImmediately + new document) must not double-shift.
     expect(vm.runInNewContext(`${regionalPatchScript(tokyo)}${regionalPatchScript(tokyo)} new Date(2026, 10, 18, 15, 30).toISOString()`)).toBe('2026-11-18T06:30:00.000Z');
+  });
+});
+
+describe('M4: page scripts per host/target', () => {
+  it('aliases Mac system fonts and swaps modifiers for a Mac machine on a Windows/Linux host', () => {
+    const script = overrideSetFor(resolved(mbp), info, 'en-US', 1, 'chrome-extension://x/fonts/').documentScript ?? '';
+    expect(script).toContain('chrome-extension://x/fonts/inter-latin-wght-normal.woff2');
+    expect(script).toContain('__crossosModifiers');
+  });
+  it('swaps modifiers and aliases Segoe UI for a Windows machine on a Mac host', () => {
+    const script = overrideSetFor(resolved(win), macHost, 'en-US').documentScript ?? '';
+    expect(script).toContain('__crossosModifiers');
+    expect(script).toContain('selawk.woff2');
+    expect(script).not.toContain('inter-latin');
+  });
+  it('injects nothing when host and target OS match', () => {
+    expect(overrideSetFor(resolved(win), winHost, 'en-US').documentScript).toBeNull();
+    expect(overrideSetFor(resolved(mbp), macHost, 'en-US').documentScript).toBeNull();
+  });
+  it('builds @font-face aliases for every system-font name of the target OS', () => {
+    const mac = fontAliasCss('mac', 'F/');
+    for (const family of MAC_SYSTEM_FAMILIES) expect(mac).toContain(`font-family: ${JSON.stringify(family)}`);
+    expect(mac).toContain('url("F/inter-latin-wght-italic.woff2")');
+    const windows = fontAliasCss('windows', 'F/');
+    for (const family of WINDOWS_SYSTEM_FAMILIES) expect(windows).toContain(`font-family: ${JSON.stringify(family)}`);
+    expect(windows).toContain('url("F/selawksb.woff2") format("woff2"); font-weight: 600;');
+    expect(needsFontAlias('mac', 'Windows')).toBe(true);
+    expect(needsFontAlias('mac', 'macOS')).toBe(false);
+    expect(needsFontAlias('windows', 'Windows')).toBe(false);
+    expect(needsFontAlias('windows', 'macOS')).toBe(true);
+  });
+});
+
+describe('M4: ⌘/Ctrl swap', () => {
+  // A minimal event model with prototype getters and an own isTrusted flag, like the DOM.
+  const realm = `
+    class Event { constructor(t) { this.isTrusted = t; } }
+    class MouseEvent extends Event {
+      constructor(t, m) { super(t); this.m = m; }
+      get ctrlKey() { return this.m.ctrl; } get metaKey() { return this.m.meta; }
+      getModifierState(k) { return k === 'Control' ? this.m.ctrl : k === 'Meta' ? this.m.meta : false; }
+    }
+    class KeyboardEvent extends MouseEvent {
+      get key() { return this.m.key; } get code() { return this.m.code; }
+    }
+    Object.defineProperties(KeyboardEvent.prototype, {
+      ctrlKey: { get() { return this.m.ctrl; }, configurable: true }, metaKey: { get() { return this.m.meta; }, configurable: true },
+    });
+    KeyboardEvent.prototype.getModifierState = function (k) { return k === 'Control' ? this.m.ctrl : k === 'Meta' ? this.m.meta : false; };
+    // The script the engine really injects for a Mac machine on a Windows host: font CSS + swap, combined.
+    ${overrideSetFor(resolved(mbp), info, 'en-US').documentScript}
+    const ctrlK = new KeyboardEvent(true, { ctrl: true, meta: false, key: 'k', code: 'KeyK' });
+    const ctrlDown = new KeyboardEvent(true, { ctrl: true, meta: false, key: 'Control', code: 'ControlLeft' });
+    const synthetic = new KeyboardEvent(false, { ctrl: true, meta: false, key: 'Control', code: 'ControlLeft' });
+    const click = new MouseEvent(true, { ctrl: true, meta: false });
+    ({
+      k: [ctrlK.ctrlKey, ctrlK.metaKey, ctrlK.getModifierState('Meta'), ctrlK.key],
+      down: [ctrlDown.key, ctrlDown.code],
+      synthetic: [synthetic.ctrlKey, synthetic.metaKey, synthetic.key],
+      click: [click.ctrlKey, click.metaKey],
+    })`;
+  it('reports a real Ctrl press as ⌘ and leaves page-created events alone', () => {
+    const r = vm.runInNewContext(realm);
+    expect(r.k).toEqual([false, true, true, 'k']);
+    expect(r.down).toEqual(['Meta', 'MetaLeft']);
+    expect(r.synthetic).toEqual([true, false, 'Control']);
+    expect(r.click).toEqual([false, true]);
+  });
+});
+
+describe('M4: diagnostics', () => {
+  const env: PageEnvironment = {
+    url: 'http://localhost:3000/', platform: 'MacIntel', uaDataPlatform: 'macOS', viewport: '1512×855', screen: '1512×982', dpr: 2, scrollbarWidth: 0,
+    timeZone: 'Asia/Tokyo', locale: 'en-GB', hourCycle: 'h12', language: 'en-GB', dark: true, reducedMotion: false, forcedColors: false, bodyFont: '-apple-system, sans-serif',
+  };
+  const r = resolved(mbp, { regional: { timezone: 'Asia/Tokyo', locale: 'en-GB', hourCycle: 'h12' }, display: { colorScheme: 'dark', reducedMotion: null, forcedColors: null } });
+  it('marks every matching field ✅', () => {
+    const rows = diagnose(env, r);
+    expect(rows.filter((x) => x.ok === false)).toEqual([]);
+    expect(rows.map((x) => x.label)).toContain('Timezone');
+    expect(rows.find((x) => x.label === 'Page font')?.actual).toContain('Inter stand-in');
+  });
+  it('flags differences and system-ui fonts', () => {
+    const rows = diagnose({ ...env, timeZone: 'Asia/Calcutta', scrollbarWidth: 15, bodyFont: 'system-ui' }, r);
+    expect(rows.filter((x) => x.ok === false).map((x) => x.label)).toEqual(['Scrollbars', 'Timezone', 'Page font']);
+  });
+  it('renders a Markdown table for bug tickets', () => {
+    const md = reportMarkdown(diagnose(env, r), 'MacBook Pro 14″', env.url, '158.0.1');
+    expect(md).toContain('| ✅ | navigator.platform | MacIntel | MacIntel |');
+    expect(md).toContain('Safari not simulated');
+  });
+});
+
+describe('M4: Playwright export', () => {
+  it('exports geometry, UA and the captured layers', () => {
+    const p: MachineProfile = { ...BUILT_IN_PROFILES[0]!, name: 'Teammate', regional: { timezone: 'Asia/Tokyo', locale: 'en-GB', hourCycle: 'h12' }, display: { colorScheme: 'dark', reducedMotion: null, forcedColors: null } };
+    const out = playwrightConfig(p, '158');
+    expect(out).toContain('viewport: { width: 1512, height: 855 }');
+    expect(out).toContain('deviceScaleFactor: 2');
+    expect(out).toContain('Macintosh; Intel Mac OS X 10_15_7');
+    expect(out).toContain('Chrome/158.0.0.0');
+    expect(out).toContain('timezoneId: "Asia/Tokyo"');
+    expect(out).toContain('colorScheme: "dark"');
+    expect(out).not.toContain('reducedMotion');
+  });
+  it('omits regional options for built-ins', () => {
+    expect(playwrightConfig(BUILT_IN_PROFILES[3]!, '158')).not.toMatch(/locale|timezoneId/);
   });
 });
