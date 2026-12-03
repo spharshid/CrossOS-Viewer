@@ -194,7 +194,7 @@ Timezone, locale and clock are per-machine user settings, not OS behaviour, so b
 
 ### 5.10 UI (M1 → M4)
 - **Popup (M1):** profile list (built-in macOS / Windows presets) / Apply & reload / Stop. No value fields, ever (§5.0).
-- **Popup (M3):** adds captured/imported profiles to the same list ("Priya's Mac") and a **Capture this machine** button.
+- **Popup (M3):** adds captured/imported profiles to the same list ("Priya's Mac") and a **Share this machine** button (captures, saves, downloads the file and copies it in one click).
 - **Badge (M1):** `MAC` / `WIN` / empty. Tooltip shows the profile name, plus timezone/locale when the profile carries them (and scale % from M2).
 - **Options page (M3):** manage, rename, delete, import/export profiles.
 - **Side panel (M4):** environment report.

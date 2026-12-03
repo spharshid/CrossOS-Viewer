@@ -8,7 +8,7 @@
 import puppeteer from 'puppeteer-core';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { start } from '../server.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -147,10 +147,16 @@ try {
     check(p2.env.macFontAliased === false, 'no Mac font alias for a Windows machine', p2.env.macFontAliased);
   }
 
-  // ---------------------------------------------------------------- 5. Capture this machine (popup UI)
-  console.log('\n5. Capture this machine');
+  // ---------------------------------------------------------------- 5. Share this machine (popup UI)
+  console.log('\n5. Share this machine');
+  const downloads = path.join(outDir, 'downloads');
+  await rm(downloads, { recursive: true, force: true });
+  await mkdir(downloads, { recursive: true });
+  const browserCdp = await browser.target().createCDPSession();
+  await browserCdp.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads });
   const popup2 = await browser.newPage();
   await popup2.goto(`chrome-extension://${extensionId}/popup.html?tabId=${tabId}`, { waitUntil: 'networkidle0' });
+  check(await popup2.$eval('#capture', (el) => el.textContent) === 'Share this machine', 'popup offers "Share this machine"');
   await popup2.click('#capture');
   await popup2.waitForFunction(() => !document.getElementById('info').hidden || !document.getElementById('error').hidden, { timeout: 5000 });
   const captureError = await popup2.$eval('#error', (el) => (el.hidden ? '' : el.textContent));
@@ -164,6 +170,16 @@ try {
   check(cb?.languages?.length > 0 && cb?.fonts?.defaultSize > 0 && cb?.hardware?.cores > 0 && typeof cb?.privacy?.doNotTrack === 'boolean', 'capture records languages, font settings, hardware and privacy settings', JSON.stringify({ languages: cb?.languages, fonts: cb?.fonts, hardware: cb?.hardware, privacy: cb?.privacy }));
   check(cb?.extensions?.some((e) => e.name === 'CrossOS Test Dummy') && !cb.extensions.some((e) => e.name === 'CrossOS Viewer'), 'capture lists the other extensions (not itself)', JSON.stringify(cb?.extensions));
   check(typeof cb?.zoom === 'number', 'capture records the tab zoom', cb?.zoom);
+  // The shared file: downloaded in the same click, and importable as-is.
+  let shared = [];
+  for (let i = 0; i < 20 && !shared.length; i++) {
+    shared = (await readdir(downloads)).filter((f) => /^crossos-profile-.*\.json$/.test(f));
+    if (!shared.length) await new Promise((r) => setTimeout(r, 250));
+  }
+  check(shared.length === 1, 'the profile file was downloaded', shared.join(', '));
+  const sharedJson = shared.length ? JSON.parse(await readFile(path.join(downloads, shared[0]), 'utf8')) : null;
+  check(sharedJson?.format === 'crossos-viewer-profile' && sharedJson.profile?.id === cap?.id && sharedJson.profile?.browser?.languages?.length > 0, 'the file holds the full captured profile', sharedJson?.profile?.name);
+  await browserCdp.detach();
   await popup2.close();
 
   // ---------------------------------------------------------------- 6. Import a teammate's profile (options page)

@@ -1,4 +1,5 @@
 import type { ApplyResponse, GlobalChanges, MachineProfile, Message, ProfileResponse, SimulationRequest, StatusResponse, TabState } from '../shared/types';
+import { exportProfile, profileFileName } from '../shared/profile';
 import { captureThisMachine } from './capture';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -180,7 +181,14 @@ $('capture').addEventListener('click', async () => {
     if (!res.ok) return showError(res.error);
     renderProfiles(await send<MachineProfile[]>({ type: 'getProfiles' }));
     $<HTMLSelectElement>('machine').value = res.profile.id;
-    showInfo(`Captured "${res.profile.name}". Share it from Manage profiles → Export, so a teammate can import it.`);
+    // One click for the person sharing: the file lands in Downloads and the text is on the clipboard.
+    const json = exportProfile(res.profile);
+    const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+    Object.assign(document.createElement('a'), { href: url, download: profileFileName(res.profile) }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    let copied = false;
+    try { await navigator.clipboard.writeText(json); copied = true; } catch { /* clipboard blocked */ }
+    showInfo(`Saved ${profileFileName(res.profile)} to Downloads${copied ? ' and copied it' : ''}. Send it to your teammate: they import it in Manage profiles… and pick it here.`);
   } catch (e) {
     showError(e instanceof Error ? e.message : String(e));
   }

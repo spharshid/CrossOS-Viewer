@@ -80,10 +80,11 @@ Each tab is independent, so you can put a macOS tab and a Windows tab side by si
 
 ### Reproduce a teammate's machine
 
-1. The teammate opens the popup on their machine and clicks **Capture this machine**. Everything is recorded automatically: OS, screen, scaling, scrollbars, timezone, locale, clock, display settings, and the Chrome settings above.
-2. They open **Manage profiles…**, click **Export** (or **Copy**) and send you the file or text.
-3. You open **Manage profiles…**, choose the file (or paste the text) and click **Import**.
-4. Pick their profile in the popup and **Apply**.
+1. The teammate opens the popup on their machine (on the tab where they saw the issue) and clicks **Share this machine**. Everything is recorded automatically: OS, screen, scaling, scrollbars, timezone, locale, clock, display settings and the Chrome settings above. The file lands in their Downloads and the text is copied, ready to send.
+2. You open **Manage profiles…**, choose the file (or paste the text) and click **Import**.
+3. Pick their profile in the popup and **Apply**.
+
+Profiles can also be exported again later from **Manage profiles…** (Export / Copy).
 
 Teams can keep a shared folder of their real machines' profiles.
 
@@ -115,7 +116,7 @@ Screenshots and the probe JSON go to `test/e2e/output/`. On Windows, run the com
 
 ```
 src/background/   service worker: controller, CDP engine, UA builder, profiles, browser-wide settings, state, badge
-src/popup/        popup UI, Capture this machine
+src/popup/        popup UI, Share this machine (capture + download)
 src/options/      Manage profiles page (import, export, rename, delete, Playwright)
 src/panel/        Diagnostics side panel
 src/shared/       types, presets, profile validation, layout, fonts, diagnostics, Playwright export,
