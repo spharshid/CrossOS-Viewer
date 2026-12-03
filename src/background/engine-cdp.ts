@@ -14,6 +14,11 @@ export interface OverrideSet {
   icuLocale: string | null;
   /** Date/Intl patch used when Chrome refuses the timezone/locale override (SPIKES finding 8). */
   regionalFallback: string | null;
+  /** navigator.hardwareConcurrency/deviceMemory patch (pages and workers). */
+  navigatorPatch: string | null;
+  /** Page.setFontSizes / Page.setFontFamilies: Chrome's default fonts of the captured machine, per tab. */
+  fontSizes: { standard?: number; fixed?: number } | null;
+  fontFamilies: { standard?: string; serif?: string; sansSerif?: string; fixed?: string } | null;
   /** Emulation.setDeviceMetricsOverride params; only for the top-level page (iframes inherit it). */
   metrics: object | null;
   /** Emulation.setEmulatedMedia features. */
@@ -98,6 +103,21 @@ export async function applyOverrides(target: Target, set: OverrideSet, targetTyp
       fallbacks.push('regional');
     } catch {
       Object.assign(errors, regionalFailures);
+    }
+  }
+  if (set.navigatorPatch) {
+    try {
+      await injectScript(target, set.navigatorPatch, targetType);
+    } catch (e) {
+      errors.hardware = message(e);
+    }
+  }
+  if (DOCUMENT_TARGETS.has(targetType) && (set.fontSizes || set.fontFamilies)) {
+    try {
+      if (set.fontSizes) await send(target, 'Page.setFontSizes', { fontSizes: set.fontSizes });
+      if (set.fontFamilies) await send(target, 'Page.setFontFamilies', { fontFamilies: set.fontFamilies });
+    } catch (e) {
+      errors.fonts = message(e);
     }
   }
   if (set.metrics && targetType === 'page') {

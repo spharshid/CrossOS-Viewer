@@ -1,5 +1,6 @@
 // Environment report (FR-9.1): what the page actually sees vs what the active profile should produce.
 // collectPageEnvironment is serialised and evaluated in the page, so it must stay self-contained.
+import { FONT_CANDIDATES } from './browser-settings';
 import type { ResolvedSimulation, Size } from './types';
 
 export interface PageEnvironment {
@@ -18,9 +19,19 @@ export interface PageEnvironment {
   reducedMotion: boolean;
   forcedColors: boolean;
   bodyFont: string;
+  languages: string[];
+  /** Pixel size of `font-size: medium`, i.e. Chrome's default font size. */
+  defaultFontSize: number | null;
+  cores: number | null;
+  memoryGb: number | null;
+  /** WebGL renderer string. */
+  gpu: string | null;
+  /** Which of the candidate fonts are installed (measured, so it works without any permission). */
+  installedFonts: string[] | null;
 }
 
-export function collectPageEnvironment(): PageEnvironment {
+/** Also used by "Capture this machine" in the popup. */
+export function collectPageEnvironment(fontCandidates: string[] = []): PageEnvironment {
   const box = document.createElement('div');
   box.style.cssText = 'position:absolute;top:-9999px;width:100px;height:100px;overflow:scroll';
   document.documentElement.appendChild(box);
@@ -28,6 +39,26 @@ export function collectPageEnvironment(): PageEnvironment {
   box.remove();
   const ro = Intl.DateTimeFormat().resolvedOptions();
   const mq = (q: string) => matchMedia(q).matches;
+  const probe = document.createElement('span');
+  probe.style.cssText = 'position:absolute;top:-9999px;font-size:medium';
+  document.documentElement.appendChild(probe);
+  const defaultFontSize = parseFloat(getComputedStyle(probe).fontSize) || null;
+  probe.remove();
+  let gpu: string | null = null;
+  try {
+    const gl = document.createElement('canvas').getContext('webgl');
+    const ext = gl?.getExtension('WEBGL_debug_renderer_info');
+    gpu = gl ? String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER)) : null;
+  } catch { /* no WebGL */ }
+  let installedFonts: string[] | null = null;
+  try {
+    const ctx = document.createElement('canvas').getContext('2d')!;
+    const width = (font: string) => { ctx.font = font; return ctx.measureText('mmmmmmmmmmlli1WwQ@#').width; };
+    const bases = ['monospace', 'serif', 'sans-serif'];
+    const baseWidths = bases.map((b) => width(`72px ${b}`));
+    installedFonts = fontCandidates.filter((f) => bases.some((b, i) => width(`72px "${f}", ${b}`) !== baseWidths[i]));
+  } catch { /* no canvas */ }
+  const nav = navigator as Navigator & { deviceMemory?: number };
   return {
     url: location.href,
     platform: navigator.platform,
@@ -44,11 +75,17 @@ export function collectPageEnvironment(): PageEnvironment {
     reducedMotion: mq('(prefers-reduced-motion: reduce)'),
     forcedColors: mq('(forced-colors: active)'),
     bodyFont: document.body ? getComputedStyle(document.body).fontFamily : '',
+    languages: [...navigator.languages],
+    defaultFontSize,
+    cores: nav.hardwareConcurrency ?? null,
+    memoryGb: nav.deviceMemory ?? null,
+    gpu,
+    installedFonts,
   };
 }
 
 export function collectExpression(): string {
-  return `(${collectPageEnvironment.toString()})()`;
+  return `(${collectPageEnvironment.toString()})(${JSON.stringify(FONT_CANDIDATES)})`;
 }
 
 export interface ReportRow {

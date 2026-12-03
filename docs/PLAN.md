@@ -352,6 +352,20 @@ Assumes **one developer**, full-time. Estimates include tests. Each milestone en
 
 **Exit:** FR-7.x, FR-8.x, FR-9.1, FR-9.4. ✅ Done (v1.0); FR-9.1 reports the main frame only.
 
+### M5: Browser settings in captured profiles (✅ v1.1)
+Asked for after v1.0: differences that come from Chrome's configuration, not the OS. Rule: apply to the tab where Chrome allows it; otherwise apply browser-wide until Stop (accepted by the product owner); otherwise report.
+| Setting | Mechanism |
+|---|---|
+| Page zoom | Folded into the emulated geometry (viewport ÷ zoom, DPR × zoom): Chrome ignores real zoom under device emulation |
+| Languages | `setUserAgentOverride.acceptLanguage` list |
+| Default font size / families | `Page.setFontSizes`, `Page.setFontFamilies` (per tab) |
+| CPU cores, device memory | `navigator` getter patch in pages and workers |
+| Minimum font size | `chrome.fontSettings` (browser-wide, cleared on Stop) |
+| Do Not Track, third-party cookies | `chrome.privacy` (browser-wide, cleared on Stop) |
+| Extensions | `chrome.management`: turn off extensions the captured machine lacks, turn on installed-but-off ones it has; re-enabled on Stop. Missing ones are listed. |
+| Chrome version, GPU, installed fonts | Reported only |
+Never captured: cookies, logins and site data (credential leak), `chrome://flags` and enterprise policies (no API). Permissions added: `fontSettings`, `privacy`, `management` (the last two show install warnings).
+
 ### Later / optional (only if the debugger infobar becomes a real adoption problem)
 - **No-debugger mode:** `declarativeNetRequest` headers + `chrome.userScripts` MAIN-world patches (config embedded in code, so the read is synchronous) + `tabs.setZoom` for viewport width. It is URL-scoped, not per-tab. It can't override timezone/locale for real (only JS-level patches of `Date`/`Intl`, which are fragile), so it is **lower fidelity**. Estimate: ~1.5 weeks.
 

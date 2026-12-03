@@ -1,4 +1,4 @@
-import type { ApplyResponse, MachineProfile, Message, ProfileResponse, SimulationRequest, StatusResponse, TabState } from '../shared/types';
+import type { ApplyResponse, GlobalChanges, MachineProfile, Message, ProfileResponse, SimulationRequest, StatusResponse, TabState } from '../shared/types';
 import { captureThisMachine } from './capture';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -68,6 +68,7 @@ function renderState(state: TabState | null) {
   show(scale, Boolean(scale.textContent));
   const fallback = $('fallback');
   show(fallback, Boolean(state?.fallbacks.includes('regional')));
+  renderGlobals(state ? status?.globals ?? null : null);
   $<HTMLButtonElement>('stop').disabled = !state;
   $<HTMLButtonElement>('apply').textContent = state ? 'Re-apply to this tab' : 'Apply to this tab';
 
@@ -83,6 +84,18 @@ function renderState(state: TabState | null) {
     }
   }
   show(warnings, entries.length > 0);
+}
+
+/** Browser-wide changes in effect until Stop (M5): settings, disabled extensions, missing extensions. */
+function renderGlobals(g: GlobalChanges | null) {
+  const el = $('globals');
+  const labels: Record<string, string> = { minimumFontSize: 'minimum font size', doNotTrack: 'Do Not Track', thirdPartyCookies: 'third-party cookies' };
+  const parts: string[] = [];
+  if (g?.settings.length) parts.push(`Chrome settings changed for all tabs until Stop: ${g.settings.map((s) => labels[s] ?? s).join(', ')}.`);
+  if (g?.disabledExtensions.length) parts.push(`Extensions turned off until Stop (the captured machine doesn't have them): ${g.disabledExtensions.map((e) => e.name).join(', ')}.`);
+  if (g?.missingExtensions.length) parts.push(`The captured machine also has: ${g.missingExtensions.map((e) => e.name).join(', ')}. Install them to match.`);
+  el.textContent = parts.join(' ');
+  show(el, parts.length > 0);
 }
 
 function showError(msg: string | null) {
@@ -146,6 +159,7 @@ $('form').addEventListener('submit', async (e) => {
     const res = await send<ApplyResponse>({ type: 'apply', tabId, request });
     if (!res.ok) return showError(res.error);
     show($('stopped'), false);
+    status = await send<StatusResponse>({ type: 'getStatus', tabId });
     renderState(res.state);
   } finally {
     btn.disabled = !status.canAttach;
@@ -162,12 +176,7 @@ $('capture').addEventListener('click', async () => {
   showError(null);
   showInfo(null);
   try {
-    let viewport = null;
-    try {
-      const tab = await chrome.tabs.get(tabId);
-      if (tab.width && tab.height) viewport = { width: tab.width, height: tab.height };
-    } catch { /* tab closed */ }
-    const res = await send<ProfileResponse>({ type: 'saveProfile', profile: await captureThisMachine(viewport) });
+    const res = await send<ProfileResponse>({ type: 'saveProfile', profile: await captureThisMachine(tabId) });
     if (!res.ok) return showError(res.error);
     renderProfiles(await send<MachineProfile[]>({ type: 'getProfiles' }));
     $<HTMLSelectElement>('machine').value = res.profile.id;

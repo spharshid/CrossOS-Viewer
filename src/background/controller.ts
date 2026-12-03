@@ -1,14 +1,16 @@
 // Orchestrates applying / stopping a simulation on a tab.
 import { acceptLanguageFor, toIcuLocale } from '../shared/locale';
+import { type BrowserLive, browserRows, languageList, navigatorPatchScript, resolveBrowser } from '../shared/browser-settings';
 import { collectExpression, diagnose, type PageEnvironment, reportMarkdown } from '../shared/diagnostics';
 import { fontAliasCss, needsFontAlias } from '../shared/fonts';
 import { modifierSwapScript } from '../shared/keyboard-patch';
-import { CLASSIC_SCROLLBAR_CSS, deviceMetricsFor, type Fit, fitToWindow, mediaFeaturesFor, styleInjectionScript } from '../shared/layout';
+import { CLASSIC_SCROLLBAR_CSS, deviceMetricsFor, type Fit, fitToWindow, mediaFeaturesFor, styleInjectionScript, zoomedGeometry } from '../shared/layout';
 import { resolveDisplay, resolveRegional } from '../shared/profile';
 import { regionalPatchScript } from '../shared/regional-patch';
 import type { DiagnoseResponse, HostInfo, MachineProfile, ResolvedSimulation, SimulationRequest, StatusResponse, TabState } from '../shared/types';
 import { updateBadge } from './badge';
 import { type OverrideSet, applyOverrides, attach, detach, enableAutoAttach, isAttached, send, type Target } from './engine-cdp';
+import { applyGlobals, getGlobals, releaseGlobals } from './globals';
 import { getAllProfiles } from './profiles';
 import { clearLastStop, getLastStop, getTabState, recordStop, removeTabState, setTabState } from './state';
 import { type BrowserInfo, buildOverride, navigatorPlatformFor, readBrowserInfo } from './ua';
@@ -41,16 +43,22 @@ export function cannotAttachReason(url: string | undefined): string | undefined 
 export function resolveRequest(request: SimulationRequest, profiles: MachineProfile[]): ResolvedSimulation {
   const profile = profiles.find((p) => p.id === request.profileId);
   if (!profile) throw new Error('Pick a machine (macOS or Windows), or use Stop.');
-  const { regional, display, captured, ...preset } = profile;
-  void captured;
-  return { preset, regional: resolveRegional(regional), display: resolveDisplay(display) };
+  const { regional, display, browser: rawBrowser, captured, ...machine } = profile;
+  const browser = resolveBrowser(rawBrowser);
+  // The captured page zoom is part of what the page sees: fold it into the geometry.
+  const preset = { ...machine, geometry: zoomedGeometry(machine.geometry, browser?.zoom) };
+  return {
+    preset, regional: resolveRegional(regional), display: resolveDisplay(display),
+    browser, capturedChrome: captured?.chromeVersion ?? '',
+  };
 }
 
 /**
  * @param fontBase URL of the extension's fonts/ folder, for the system-font stand-ins
  */
 export function overrideSetFor(resolved: ResolvedSimulation, info: BrowserInfo, hostLocale: string, fit?: Fit, fontBase = 'fonts/'): OverrideSet {
-  const { preset, regional: r } = resolved;
+  const { preset, regional: r, browser: b } = resolved;
+  const families = b?.fonts?.families;
   const needsLocale = Boolean(r?.locale || r?.hourCycle);
   const hostIsMac = info.host.platform === 'macOS';
   const pageScripts: string[] = [];
@@ -60,11 +68,19 @@ export function overrideSetFor(resolved: ResolvedSimulation, info: BrowserInfo, 
   // The primary shortcut modifier differs (Ctrl on Windows/Linux, ⌘ on Mac): swap them for real key presses.
   if (hostIsMac !== (preset.os === 'mac')) pageScripts.push(modifierSwapScript());
   return {
-    ua: buildOverride(info, preset, r?.locale ? acceptLanguageFor(r.locale) : undefined),
+    // The captured language list wins (it is what navigator.languages showed there); else the locale.
+    ua: buildOverride(info, preset, languageList(b?.languages) ?? (r?.locale ? acceptLanguageFor(r.locale) : undefined)),
     timezone: r?.timezone ?? null,
     // A clock-only change keeps the host locale and just adds the @hours keyword.
     icuLocale: needsLocale ? toIcuLocale(r?.locale ?? hostLocale, r?.hourCycle) : null,
     regionalFallback: r ? regionalPatchScript(r) : null,
+    navigatorPatch: navigatorPatchScript(b?.hardware ?? null),
+    fontSizes: b?.fonts && (b.fonts.defaultSize || b.fonts.defaultFixedSize)
+      ? { ...(b.fonts.defaultSize ? { standard: b.fonts.defaultSize } : {}), ...(b.fonts.defaultFixedSize ? { fixed: b.fonts.defaultFixedSize } : {}) }
+      : null,
+    fontFamilies: families && Object.values(families).some(Boolean)
+      ? Object.fromEntries(Object.entries(families).filter(([, v]) => v)) as OverrideSet['fontFamilies']
+      : null,
     metrics: deviceMetricsFor(preset.geometry, preset.scrollbars, fit ?? fitToWindow(preset.geometry, null)),
     media: mediaFeaturesFor(resolved.display),
     // ';' matters: the scripts are (…)() expressions, and a bare newline would make one call the next.
@@ -98,6 +114,8 @@ export async function applySimulation(tabId: number, request: SimulationRequest)
   }
 
   const { errors, fallbacks } = await applyOverrides({ tabId }, set);
+  // Settings Chrome only allows browser-wide: in effect until Stop.
+  for (const [name, err] of Object.entries(await applyGlobals(tabId, request.profileId, resolved.browser))) errors[`browser.${name}`] = err;
   const state: TabState = {
     tabId, request, resolved, appliedAt: Date.now(), fit, errors, fallbacks,
     children: { attached: {}, failures: {} },
@@ -115,8 +133,14 @@ export async function applySimulation(tabId: number, request: SimulationRequest)
   return state;
 }
 
+/** Undoes what detaching the debugger doesn't: the browser-wide settings. */
+async function undoNonCdp(tabId: number): Promise<void> {
+  await releaseGlobals(tabId);
+}
+
 export async function stopSimulation(tabId: number, reload: boolean): Promise<void> {
   await detach(tabId); // detaching clears every CDP override and injected script automatically
+  await undoNonCdp(tabId);
   await removeTabState(tabId);
   await updateBadge(tabId, null);
   if (reload) {
@@ -217,6 +241,7 @@ export function forgetTab(tabId: number): void {
 
 export async function onDebuggerDetached(source: chrome.debugger.Debuggee, reason: string): Promise<void> {
   if (source.tabId === undefined) return;
+  await undoNonCdp(source.tabId);
   await removeTabState(source.tabId);
   await updateBadge(source.tabId, null);
   if (reason !== 'target_closed') await recordStop(source.tabId, reason);
@@ -230,12 +255,33 @@ export async function diagnoseTab(tabId: number): Promise<DiagnoseResponse> {
     const res = await send<{ result?: { value?: PageEnvironment }; exceptionDetails?: unknown }>({ tabId }, 'Runtime.evaluate', { expression: collectExpression(), returnByValue: true });
     const env = res.result?.value;
     if (res.exceptionDetails || !env) return { ok: false, error: 'Could not read the page. Wait for it to finish loading and refresh.' };
-    const rows = diagnose(env, state.resolved, state.fit.viewport);
     const chromeVersion = (await getBrowserInfo()).fullVersion;
+    const rows = diagnose(env, state.resolved, state.fit.viewport);
+    if (state.resolved.browser) rows.push(...browserRows(state.resolved.browser, state.resolved.capturedChrome, await browserLive(state, env, chromeVersion), await getGlobals()));
     return { ok: true, rows, profileName: state.resolved.preset.name, url: env.url, fallbacks: state.fallbacks, markdown: reportMarkdown(rows, state.resolved.preset.name, env.url, chromeVersion) };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) };
   }
+}
+
+/** Current values of the browser layer for the difference report. */
+async function browserLive(state: TabState, env: PageEnvironment, chromeVersion: string): Promise<BrowserLive> {
+  const safe = async <T>(f: () => Promise<T>): Promise<T | null> => { try { return await f(); } catch { return null; } };
+  // Zoom is emulated through the pixel ratio: the page's ratio over the unzoomed machine's gives it back.
+  const zoom = state.resolved.browser?.zoom ?? 1;
+  return {
+    chromeVersion,
+    zoom: Math.round((env.dpr / (state.resolved.preset.geometry.dpr / zoom)) * 100) / 100,
+    languages: env.languages,
+    defaultFontSize: env.defaultFontSize,
+    minimumFontSize: (await safe(() => chrome.fontSettings.getMinimumFontSize()))?.pixelSize ?? null,
+    cores: env.cores,
+    memoryGb: env.memoryGb,
+    doNotTrack: ((await safe(() => chrome.privacy.websites.doNotTrackEnabled.get({}))) as { value?: boolean } | null)?.value ?? null,
+    thirdPartyCookies: ((await safe(() => chrome.privacy.websites.thirdPartyCookiesAllowed.get({}))) as { value?: boolean } | null)?.value ?? null,
+    gpu: env.gpu,
+    installedFonts: env.installedFonts,
+  };
 }
 
 export async function getStatus(tabId: number): Promise<StatusResponse> {
@@ -252,6 +298,7 @@ export async function getStatus(tabId: number): Promise<StatusResponse> {
     state,
     host,
     profiles: await getAllProfiles(),
+    globals: await getGlobals(),
     lastStop: await getLastStop(tabId),
     canAttach: !reason,
     ...(reason ? { cannotAttachReason: reason } : {}),

@@ -1,4 +1,5 @@
 // Machine profiles: validation of profile layers and of imported JSON. Pure functions (unit-tested).
+import { resolveBrowser } from './browser-settings';
 import { canonicalLocale, isValidTimezone } from './locale';
 import { BUILT_IN_PROFILES } from './presets';
 import type { DisplaySettings, MachineProfile, RegionalSettings, Size } from './types';
@@ -89,6 +90,7 @@ export function parseProfile(input: unknown, newId: () => string): MachineProfil
     scrollbars: p.scrollbars,
     regional,
     display: resolveDisplay(p.display),
+    browser: resolveBrowser(p.browser),
     captured: {
       at: Number.isFinite(capturedAt) && capturedAt > 0 ? capturedAt : Date.now(),
       chromeVersion: typeof p.captured?.chromeVersion === 'string' ? p.captured.chromeVersion.slice(0, 40) : '',

@@ -8,7 +8,7 @@ Use it to:
 
 There is nothing to configure: pick a machine, apply, then use the app and DevTools as usual.
 
-> **Status: v1.0.** All four milestones are done. See [docs/PLAN.md](docs/PLAN.md) for requirements and [docs/SPIKES.md](docs/SPIKES.md) for what was verified in real Chrome.
+> **Status: v1.1.** All five milestones are done. See [docs/PLAN.md](docs/PLAN.md) for requirements and [docs/SPIKES.md](docs/SPIKES.md) for what was verified in real Chrome.
 
 ## What it does
 
@@ -33,7 +33,21 @@ Built-in machines keep your own timezone, locale, clock, dark mode, reduced moti
 
 Chrome 158+ no longer lets extensions change the timezone or `Intl` locale directly, so on those versions the extension emulates `Date` and `Intl` in JavaScript (the popup says so).
 
-**Not simulated:** Safari/WebKit engine behaviour (use Playwright WebKit or real Safari), native rendering (font smoothing, native date pickers and dropdowns), trackpad momentum scrolling.
+A captured profile also carries the other machine's **Chrome settings**:
+
+| Teammate's setting | Applied as | Undone on Stop |
+|---|---|---|
+| Page zoom | Part of the emulated screen: narrower CSS viewport, higher pixel ratio | Automatically |
+| Language list | `navigator.languages`, `Accept-Language` | Automatically |
+| Default font size and default fonts | This tab only | Automatically |
+| CPU cores, device memory | `navigator.hardwareConcurrency`, `navigator.deviceMemory` (pages and workers) | Automatically |
+| Minimum font size, Do Not Track, third-party cookies | **All of Chrome** (Chrome only has browser-wide switches for these) | Your own values come back |
+| Extensions you have that they don't | **Turned off in all of Chrome** | Turned back on |
+| Extensions they have that you don't, Chrome version, GPU, installed fonts | Listed in the popup and Diagnostics (can't be installed or changed) | n/a |
+
+Browser-wide changes stay while any tab uses that profile (an OAuth popup closing doesn't undo them) and are undone even after a crash. Never captured: cookies, logins and site data (a profile would otherwise carry the teammate's login session), `chrome://flags` and company policies (no extension can read them).
+
+**Not simulated:** your Chrome version, VPN/proxy/network location, Safari/WebKit engine behaviour (use Playwright WebKit or real Safari), native rendering (font smoothing, native date pickers and dropdowns), trackpad momentum scrolling.
 
 ## Install (development)
 
@@ -66,7 +80,7 @@ Each tab is independent, so you can put a macOS tab and a Windows tab side by si
 
 ### Reproduce a teammate's machine
 
-1. The teammate opens the popup on their machine and clicks **Capture this machine**. Everything is recorded automatically: OS, screen, scaling, scrollbars, timezone, locale, clock, display settings.
+1. The teammate opens the popup on their machine and clicks **Capture this machine**. Everything is recorded automatically: OS, screen, scaling, scrollbars, timezone, locale, clock, display settings, and the Chrome settings above.
 2. They open **Manage profiles…**, click **Export** (or **Copy**) and send you the file or text.
 3. You open **Manage profiles…**, choose the file (or paste the text) and click **Import**.
 4. Pick their profile in the popup and **Apply**.
@@ -100,7 +114,7 @@ Screenshots and the probe JSON go to `test/e2e/output/`. On Windows, run the com
 ## Project layout
 
 ```
-src/background/   service worker: controller, CDP engine, UA builder, profiles, state, badge
+src/background/   service worker: controller, CDP engine, UA builder, profiles, browser-wide settings, state, badge
 src/popup/        popup UI, Capture this machine
 src/options/      Manage profiles page (import, export, rename, delete, Playwright)
 src/panel/        Diagnostics side panel

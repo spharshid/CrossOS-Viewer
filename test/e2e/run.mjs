@@ -13,6 +13,7 @@ import { start } from '../server.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const dist = path.join(root, 'dist');
+const dummyExtension = path.join(root, 'test/fixtures/dummy-extension');
 const outDir = path.join(root, 'test/e2e/output');
 const PORT = 5174;
 const BASE = `http://localhost:${PORT}`;
@@ -30,7 +31,7 @@ const browser = await puppeteer.launch({
   defaultViewport: null,
   // Puppeteer hides scrollbars by default; keep the host's real (classic) scrollbars so they can be measured.
   ignoreDefaultArgs: ['--hide-scrollbars'],
-  args: [`--disable-extensions-except=${dist}`, `--load-extension=${dist}`, '--no-first-run', '--no-default-browser-check', '--no-sandbox'],
+  args: [`--disable-extensions-except=${dist},${dummyExtension}`, `--load-extension=${dist},${dummyExtension}`, '--no-first-run', '--no-default-browser-check', '--no-sandbox'],
 });
 
 try {
@@ -159,6 +160,10 @@ try {
   check(capturedList.length === 1 && cap.os === (hostPlatform.startsWith('Win') ? 'windows' : 'mac'), 'captured profile has this machine\'s OS', cap?.os);
   check(cap?.regional?.timezone === p0.env.timeZone && cap?.scrollbars === (p0.env.scrollbarWidth > 0 ? 'classic' : 'overlay'), 'captured timezone and scrollbar mode match this machine', `${cap?.regional?.timezone} ${cap?.scrollbars}`);
   check(await popup2.$eval('#machine', (el, id) => el.value === id, cap?.id), 'popup selects the captured profile');
+  const cb = cap?.browser;
+  check(cb?.languages?.length > 0 && cb?.fonts?.defaultSize > 0 && cb?.hardware?.cores > 0 && typeof cb?.privacy?.doNotTrack === 'boolean', 'capture records languages, font settings, hardware and privacy settings', JSON.stringify({ languages: cb?.languages, fonts: cb?.fonts, hardware: cb?.hardware, privacy: cb?.privacy }));
+  check(cb?.extensions?.some((e) => e.name === 'CrossOS Test Dummy') && !cb.extensions.some((e) => e.name === 'CrossOS Viewer'), 'capture lists the other extensions (not itself)', JSON.stringify(cb?.extensions));
+  check(typeof cb?.zoom === 'number', 'capture records the tab zoom', cb?.zoom);
   await popup2.close();
 
   // ---------------------------------------------------------------- 6. Import a teammate's profile (options page)
@@ -170,7 +175,13 @@ try {
       geometry: { screen: { width: 1512, height: 982 }, viewport: { width: 1512, height: 855 }, dpr: 2 }, scrollbars: 'overlay',
       regional: { timezone: 'Asia/Tokyo', locale: 'en-GB', hourCycle: 'h12' },
       display: { colorScheme: 'dark', reducedMotion: 'reduce', forcedColors: 'active' },
-      captured: { at: 1764000000000, chromeVersion: '158.0.0.0' },
+      browser: {
+        zoom: 1.25, languages: ['en-GB', 'hi'],
+        fonts: { defaultSize: 20, defaultFixedSize: 15, minimumSize: 11, families: { standard: null, serif: null, sansSerif: null, fixed: null } },
+        hardware: { cores: 10, memoryGb: 8 }, privacy: { doNotTrack: true, thirdPartyCookies: false },
+        extensions: [{ id: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', name: 'Grammarly' }], gpu: 'Apple M2', installedFonts: ['Helvetica Neue'],
+      },
+      captured: { at: 1764000000000, chromeVersion: '157.0.0.0' },
     },
   };
   const options = await browser.newPage();
@@ -199,7 +210,7 @@ try {
   const rp = await page.evaluate(() => window.__probe);
   check(rp.main.env.platform === 'MacIntel', 'identity is macOS', rp.main.env.platform);
   check(rp.main.env.language === 'en-GB', 'navigator.language = en-GB', rp.main.env.language);
-  check(rp.main.headers['accept-language'] === 'en-GB,en;q=0.9', 'Accept-Language header = en-GB', rp.main.headers['accept-language']);
+  check(/^en-GB\b/.test(rp.main.headers['accept-language']), 'Accept-Language header starts with en-GB', rp.main.headers['accept-language']);
   check(rp.main.env.timeZone === 'Asia/Tokyo', 'Intl timezone = Asia/Tokyo', rp.main.env.timeZone);
   check(String(rp.main.env.intlLocale).startsWith('en-GB') && rp.main.env.hourCycle === 'h12', 'Intl locale en-GB with 12-hour clock', `${rp.main.env.intlLocale} ${rp.main.env.hourCycle}`);
   check(rp.main.env.sampleDate.startsWith('18/11/2026') && /3:30:00\s?pm/i.test(rp.main.env.sampleDate), 'dates format as en-GB 12-hour', rp.main.env.sampleDate);
@@ -212,6 +223,25 @@ try {
   const popup3 = await browser.newPage();
   await popup3.goto(`chrome-extension://${extensionId}/popup.html?tabId=${tabId}`, { waitUntil: 'networkidle0' });
   check((await popup3.$eval('#fallback', (el) => !el.hidden)) === s3.fallbacks.includes('regional'), 'popup explains the JavaScript fallback when it is used');
+  const globalsNote = await popup3.$eval('#globals', (el) => (el.hidden ? '' : el.textContent));
+  check(/minimum font size/.test(globalsNote) && /CrossOS Test Dummy/.test(globalsNote) && /Grammarly/.test(globalsNote), 'popup lists browser-wide changes, disabled and missing extensions', globalsNote);
+
+  console.log('\n7a. Browser layer of the teammate\'s profile');
+  check(rp.main.env.languages === 'en-GB,hi' && rp.worker.env.languages === 'en-GB,hi', 'navigator.languages = en-GB, hi (page and worker)', `${rp.main.env.languages} / ${rp.worker.env.languages}`);
+  check(/^en-GB,hi;q=0\.9/.test(rp.main.headers['accept-language']), 'Accept-Language lists both languages', rp.main.headers['accept-language']);
+  check(rp.main.env.cores === 10 && rp.main.env.memoryGb === 8 && rp.worker.env.cores === 10, 'hardwareConcurrency 10, deviceMemory 8 (page and worker)', `${rp.main.env.cores} ${rp.main.env.memoryGb} ${rp.worker.env.cores}`);
+  check(rp.main.env.defaultFontSize === 20, 'default font size 20 px (per tab)', rp.main.env.defaultFontSize);
+  check(rp.main.headers.dnt === '1', 'DNT: 1 request header', rp.main.headers.dnt);
+  const live = await sw.evaluate(async () => ({
+    minFont: await chrome.fontSettings.getMinimumFontSize(),
+    dnt: await chrome.privacy.websites.doNotTrackEnabled.get({}),
+    cookies: await chrome.privacy.websites.thirdPartyCookiesAllowed.get({}),
+    dummy: (await chrome.management.getAll()).find((e) => e.name === 'CrossOS Test Dummy')?.enabled,
+  }));
+  check(rp.main.env.innerWidth === 1210 && rp.main.env.devicePixelRatio === 2.5, 'teammate\'s 125% zoom: page is 1210 CSS px wide at DPR 2.5', `${rp.main.env.innerWidth} ${rp.main.env.devicePixelRatio}`);
+  check(live.minFont.pixelSize === 11 && live.minFont.levelOfControl === 'controlled_by_this_extension', 'minimum font size 11 px (browser-wide)', JSON.stringify(live.minFont));
+  check(live.dnt.value === true && live.cookies.value === false, 'Do Not Track on, third-party cookies blocked (browser-wide)', `${live.dnt.value} ${live.cookies.value}`);
+  check(live.dummy === false, 'an extension the teammate doesn\'t have is disabled', live.dummy);
   await popup3.close();
 
   // ---------------------------------------------------------------- 7b. Diagnostics side panel
@@ -219,8 +249,10 @@ try {
   const report = await sw.evaluate((id) => globalThis.__crossos.diagnoseTab(id), tabId);
   check(report.ok, 'report generated', report.error);
   const differing = (report.rows ?? []).filter((r) => r.ok === false).map((r) => r.label);
-  // The probe page uses `font: system-ui`, which cannot be aliased: the report must say so, and nothing else may differ.
-  check(differing.length === 1 && differing[0] === 'Page font', 'every emulated field matches; only the system-ui font is flagged', JSON.stringify(differing));
+  // Expected differences only: the probe page's `font: system-ui` (can't be aliased), and what the teammate's machine has
+  // that can't be reproduced here (Chrome 157, an Apple GPU, Grammarly). Everything emulated must match.
+  const expectedDiffs = ['Page font', 'Chrome version (not changeable)', "Teammate's extensions you don't have", 'GPU (not changeable)'];
+  check(JSON.stringify(differing) === JSON.stringify(expectedDiffs), 'every emulated field matches; only unchangeable differences are flagged', JSON.stringify(differing));
   check(/\| ✅ \| Timezone \| Asia\/Tokyo \| Asia\/Tokyo \|/.test(report.markdown ?? ''), 'Markdown report has the timezone row');
   const panel = await browser.newPage();
   const panelErrors = [];
@@ -228,7 +260,7 @@ try {
   await panel.goto(`chrome-extension://${extensionId}/panel.html?tabId=${tabId}`, { waitUntil: 'networkidle0' });
   await panel.waitForSelector('#report:not([hidden]) tbody tr', { timeout: 5000 });
   const panelRows = await panel.$$eval('#report tbody tr', (trs) => trs.map((tr) => tr.dataset.ok));
-  check(panelRows.length === report.rows.length && panelRows.filter((x) => x === 'false').length === 1, 'side panel renders the report', JSON.stringify(panelRows));
+  check(panelRows.length === report.rows.length && panelRows.filter((x) => x === 'false').length === expectedDiffs.length, 'side panel renders the report', JSON.stringify(panelRows));
   check(panelErrors.length === 0, 'side panel has no script errors', panelErrors.join('; '));
   await panel.screenshot({ path: path.join(outDir, 'diagnostics.png'), fullPage: true });
   await panel.close();
@@ -247,7 +279,7 @@ try {
   console.log('\n9. Stop restores the host environment');
   await stop(tabId);
   await page.reload({ waitUntil: 'load' });
-  const p3 = (await page.evaluate(() => window.__probe)).main;
+  const p3 = (await page.evaluate(() => window.__probe)).main; // { env, headers }
   check(p3.env.platform === hostPlatform, 'navigator.platform back to host', p3.env.platform);
   check(p3.env.timeZone === p0.env.timeZone, 'timezone back to host', p3.env.timeZone);
   check(p3.env.innerWidth === p0.env.innerWidth && p3.env.devicePixelRatio === p0.env.devicePixelRatio, 'viewport and DPR back to host', `${p3.env.innerWidth} ${p3.env.devicePixelRatio}`);
@@ -255,6 +287,16 @@ try {
   check(p3.env.utcOfLocal === p0.env.utcOfLocal, 'Date conversion back to host', p3.env.utcOfLocal);
   const after = await sw.evaluate((id) => globalThis.__crossos.getStatus(id), tabId);
   check(after.state === null, 'extension debugger session closed and state cleared');
+  const restored = await sw.evaluate(async () => ({
+    minFont: await chrome.fontSettings.getMinimumFontSize(),
+    dnt: await chrome.privacy.websites.doNotTrackEnabled.get({}),
+    cookies: await chrome.privacy.websites.thirdPartyCookiesAllowed.get({}),
+    dummy: (await chrome.management.getAll()).find((e) => e.name === 'CrossOS Test Dummy')?.enabled,
+    globals: (await chrome.storage.local.get('globalChanges')).globalChanges ?? null,
+  }));
+  check(restored.minFont.levelOfControl !== 'controlled_by_this_extension' && restored.dnt.levelOfControl !== 'controlled_by_this_extension' && restored.cookies.levelOfControl !== 'controlled_by_this_extension', 'browser-wide Chrome settings handed back to the user', JSON.stringify(restored));
+  check(restored.dummy === true && restored.globals === null, 'disabled extension re-enabled, nothing left to undo', `${restored.dummy} ${JSON.stringify(restored.globals)}`);
+  check(p3.headers?.dnt === undefined, 'no DNT header after Stop', p3.headers?.dnt);
 } catch (e) {
   console.error(e);
   failures++;

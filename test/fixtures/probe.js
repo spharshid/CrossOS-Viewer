@@ -16,6 +16,7 @@ self.collectEnvironment = async function collectEnvironment() {
     screenWidth: screen.width,
     screenHeight: screen.height,
     devicePixelRatio: window.devicePixelRatio,
+    defaultFontSize: (() => { const s = document.createElement('span'); s.style.fontSize = 'medium'; document.documentElement.appendChild(s); const v = parseFloat(getComputedStyle(s).fontSize); s.remove(); return v; })(),
     // Layout space taken by the vertical scrollbar (0 = overlay); the page must overflow.
     scrollbarWidth: window.innerWidth - document.documentElement.clientWidth,
     mqMinWidth1440: matchMedia('(min-width: 1440px)').matches,
@@ -28,6 +29,9 @@ self.collectEnvironment = async function collectEnvironment() {
   return {
     ...doc,
     platform: nav.platform,
+    languages: [...(nav.languages ?? [])].join(','),
+    cores: nav.hardwareConcurrency ?? null,
+    memoryGb: nav.deviceMemory ?? null,
     userAgent: nav.userAgent,
     uaDataPlatform: nav.userAgentData?.platform ?? null,
     platformVersion: highEntropy?.platformVersion ?? null,

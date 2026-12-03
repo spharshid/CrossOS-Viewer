@@ -9,6 +9,8 @@ import vm from 'node:vm';
 import { diagnose, reportMarkdown, type PageEnvironment } from '../../src/shared/diagnostics';
 import { MAC_SYSTEM_FAMILIES, WINDOWS_SYSTEM_FAMILIES, fontAliasCss, needsFontAlias } from '../../src/shared/fonts';
 import { playwrightConfig } from '../../src/shared/playwright';
+import { browserRows, languageList, navigatorPatchScript, resolveBrowser, type BrowserLive } from '../../src/shared/browser-settings';
+import type { BrowserSettings } from '../../src/shared/types';
 import { buildOverride, buildUserAgent, type BrowserInfo } from '../../src/background/ua';
 import { resolveRequest, overrideSetFor, cannotAttachReason } from '../../src/background/controller';
 import { badgeFor } from '../../src/background/badge';
@@ -26,7 +28,7 @@ const macHost: BrowserInfo = { ...info, host: { ...info.host, platform: 'macOS' 
 const winHost: BrowserInfo = { ...info, host: { ...info.host, platform: 'Windows' } };
 const mbp = findPreset('mbp-14')!;
 const win = findPreset('win-14-fhd-150')!;
-const resolved = (preset = mbp, extra: Partial<ResolvedSimulation> = {}): ResolvedSimulation => ({ preset, regional: null, display: null, ...extra });
+const resolved = (preset = mbp, extra: Partial<ResolvedSimulation> = {}): ResolvedSimulation => ({ preset, regional: null, display: null, browser: null, capturedChrome: '', ...extra });
 
 describe('locale helpers', () => {
   it('converts BCP-47 to ICU', () => {
@@ -313,6 +315,7 @@ describe('M4: diagnostics', () => {
   const env: PageEnvironment = {
     url: 'http://localhost:3000/', platform: 'MacIntel', uaDataPlatform: 'macOS', viewport: '1512×855', screen: '1512×982', dpr: 2, scrollbarWidth: 0,
     timeZone: 'Asia/Tokyo', locale: 'en-GB', hourCycle: 'h12', language: 'en-GB', dark: true, reducedMotion: false, forcedColors: false, bodyFont: '-apple-system, sans-serif',
+    languages: ['en-GB'], defaultFontSize: 16, cores: 8, memoryGb: 8, gpu: 'ANGLE (Intel)', installedFonts: ['Arial'],
   };
   const r = resolved(mbp, { regional: { timezone: 'Asia/Tokyo', locale: 'en-GB', hourCycle: 'h12' }, display: { colorScheme: 'dark', reducedMotion: null, forcedColors: null } });
   it('marks every matching field ✅', () => {
@@ -346,5 +349,61 @@ describe('M4: Playwright export', () => {
   });
   it('omits regional options for built-ins', () => {
     expect(playwrightConfig(BUILT_IN_PROFILES[3]!, '158')).not.toMatch(/locale|timezoneId/);
+  });
+});
+
+describe('M5: browser layer', () => {
+  const teammate: BrowserSettings = {
+    zoom: 1.25, languages: ['en-GB', 'hi'],
+    fonts: { defaultSize: 20, defaultFixedSize: 15, minimumSize: 10, families: { standard: 'Georgia', serif: null, sansSerif: 'Arial', fixed: null } },
+    hardware: { cores: 10, memoryGb: 8 }, privacy: { doNotTrack: true, thirdPartyCookies: false },
+    extensions: [{ id: 'a'.repeat(32), name: 'Grammarly' }], gpu: 'Apple M2', installedFonts: ['Helvetica Neue', 'Menlo'],
+  };
+
+  it('validates an imported browser block and drops junk', () => {
+    expect(resolveBrowser(teammate)).toEqual(teammate);
+    const dirty = resolveBrowser({
+      zoom: 99, languages: ['en-GB', '<script>', 7], fonts: { defaultSize: 'big', minimumSize: 10 },
+      extensions: [{ id: 'not-an-id', name: 'x' }, { id: 'b'.repeat(32), name: 'Ok' }], installedFonts: ['Arial', 'EvilFont'],
+    });
+    expect(dirty).toMatchObject({ zoom: null, languages: ['en-GB'], fonts: { defaultSize: null, minimumSize: 10 }, extensions: [{ id: 'b'.repeat(32), name: 'Ok' }], installedFonts: ['Arial'] });
+    expect(resolveBrowser({})).toBeNull();
+    expect(resolveBrowser('nope')).toBeNull();
+  });
+  it('travels with an exported profile', () => {
+    const p = parseProfile({ ...BUILT_IN_PROFILES[0]!, id: 'cap-1', name: 'T', browser: teammate, captured: { at: 1, chromeVersion: '158.0.1' } }, () => 'x');
+    expect(p.browser).toEqual(teammate);
+  });
+  it('maps to per-tab overrides: languages, fonts, hardware', () => {
+    const set = overrideSetFor(resolved(mbp, { browser: teammate, regional: { timezone: null, locale: 'en-GB', hourCycle: null } }), info, 'en-US');
+    expect(set.ua.acceptLanguage).toBe('en-GB,hi');
+    expect(languageList(null)).toBeUndefined();
+    expect(set.fontSizes).toEqual({ standard: 20, fixed: 15 });
+    expect(set.fontFamilies).toEqual({ standard: 'Georgia', sansSerif: 'Arial' });
+    expect(set.navigatorPatch).toContain('"cores":10');
+    const none = overrideSetFor(resolved(), info, 'en-US');
+    expect([none.fontSizes, none.fontFamilies, none.navigatorPatch]).toEqual([null, null, null]);
+  });
+  it('patches hardwareConcurrency/deviceMemory in pages and workers', () => {
+    const realm = `
+      // Like the DOM: interface objects are properties of the global object.
+      globalThis.Navigator = class { get hardwareConcurrency() { return 4; } get deviceMemory() { return 2; } };
+      globalThis.WorkerNavigator = class { get hardwareConcurrency() { return 4; } };
+      ${navigatorPatchScript({ cores: 10, memoryGb: 8 })}
+      [new Navigator().hardwareConcurrency, new Navigator().deviceMemory, new WorkerNavigator().hardwareConcurrency]`;
+    expect(vm.runInNewContext(realm)).toEqual([10, 8, 10]);
+    expect(navigatorPatchScript(null)).toBeNull();
+  });
+  it('reports what matches, what was changed browser-wide and what cannot be changed', () => {
+    const live: BrowserLive = {
+      chromeVersion: '158.0.8127.107', zoom: 1.25, languages: ['en-GB', 'hi'], defaultFontSize: 20, minimumFontSize: 10, cores: 10, memoryGb: 8,
+      doNotTrack: true, thirdPartyCookies: false, gpu: 'Intel UHD', installedFonts: ['Arial', 'Menlo'],
+    };
+    const globals = { ownerTabId: 1, settings: ['minimumFontSize'], disabledExtensions: [{ id: 'c'.repeat(32), name: 'AdBlock' }], missingExtensions: [{ id: 'a'.repeat(32), name: 'Grammarly' }] };
+    const rows = browserRows(teammate, '157.0.1', live, globals);
+    const differing = rows.filter((r) => r.ok === false).map((r) => r.label);
+    expect(differing).toEqual(['Chrome version (not changeable)', "Teammate's extensions you don't have", 'GPU (not changeable)', "Teammate's fonts you don't have"]);
+    expect(rows.find((r) => r.label.startsWith('Your extensions'))?.actual).toBe('disabled until Stop: AdBlock');
+    expect(rows.find((r) => r.label.startsWith("Teammate's fonts"))?.actual).toBe('Helvetica Neue');
   });
 });

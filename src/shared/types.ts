@@ -62,6 +62,36 @@ export interface DisplaySettings {
   forcedColors: 'active' | 'none' | null;
 }
 
+/** Chrome's default fonts per generic family (Settings → Appearance → Customize fonts). */
+export interface FontFamilies {
+  standard: string | null;
+  serif: string | null;
+  sansSerif: string | null;
+  fixed: string | null;
+}
+
+/**
+ * Browser layer of a captured profile (M5): Chrome settings and environment of the captured machine.
+ * Applied to the tab where possible, browser-wide until Stop where Chrome only allows that, and
+ * otherwise reported as differences.
+ */
+export interface BrowserSettings {
+  /** Page zoom the teammate saw on the captured tab (1 = 100%); emulated through the geometry. */
+  zoom: number | null;
+  /** navigator.languages, e.g. ["en-GB", "hi"]. */
+  languages: string[] | null;
+  fonts: { defaultSize: number | null; defaultFixedSize: number | null; minimumSize: number | null; families: FontFamilies | null } | null;
+  /** navigator.hardwareConcurrency / navigator.deviceMemory. */
+  hardware: { cores: number | null; memoryGb: number | null } | null;
+  privacy: { doNotTrack: boolean | null; thirdPartyCookies: boolean | null } | null;
+  /** Enabled extensions (not apps/themes), excluding CrossOS Viewer. */
+  extensions: { id: string; name: string }[] | null;
+  /** WebGL renderer string, e.g. "ANGLE (Apple, ANGLE Metal Renderer: Apple M2, ...)". Report only. */
+  gpu: string | null;
+  /** Fonts from a list of common UI/document fonts that are installed. Report only. */
+  installedFonts: string[] | null;
+}
+
 /**
  * A machine profile: a built-in preset (regional/display null = keep this machine's values) or one
  * captured on a real machine with "Capture this machine" and shared as JSON.
@@ -69,6 +99,8 @@ export interface DisplaySettings {
 export interface MachineProfile extends MachinePreset {
   regional: RegionalSettings | null;
   display: DisplaySettings | null;
+  /** Chrome settings of the captured machine (M5); absent for built-ins and older captures. */
+  browser?: BrowserSettings | null;
   /** Set for captured/imported profiles; absent for built-ins. */
   captured?: { at: number; chromeVersion: string };
 }
@@ -84,6 +116,21 @@ export interface ResolvedSimulation {
   preset: MachinePreset;
   regional: RegionalSettings | null;
   display: DisplaySettings | null;
+  browser: BrowserSettings | null;
+  /** Chrome version of the captured machine, for the difference report ("" for built-ins). */
+  capturedChrome: string;
+}
+
+/** Browser-wide changes made for a simulated tab, undone on Stop (M5). */
+export interface GlobalChanges {
+  /** Tab whose profile owns the browser-wide settings (the most recently applied one). */
+  ownerTabId: number;
+  /** Chrome settings overridden by this extension (cleared on Stop). */
+  settings: string[];
+  /** Extensions disabled because the captured machine doesn't have them (re-enabled on Stop). */
+  disabledExtensions: { id: string; name: string }[];
+  /** Extensions the captured machine has that this Chrome lacks (can't be installed automatically). */
+  missingExtensions: { id: string; name: string }[];
 }
 
 /** Per-tab state persisted in chrome.storage.session. */
@@ -114,6 +161,8 @@ export interface StatusResponse {
   state: TabState | null;
   host: HostInfo;
   profiles: MachineProfile[];
+  /** Browser-wide changes currently in effect (M5), shown in the popup. */
+  globals: GlobalChanges | null;
   lastStop: { reason: string; at: number } | null;
   canAttach: boolean;
   cannotAttachReason?: string;

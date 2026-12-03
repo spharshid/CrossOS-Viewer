@@ -1,6 +1,20 @@
 // Screen geometry, scrollbar and display-mode helpers. Pure functions (unit-tested).
 import type { DisplaySettings, Geometry, ScrollbarMode, Size } from './types';
 
+/**
+ * Browser zoom as the page experiences it: a narrower CSS viewport and a higher device pixel ratio.
+ * Applied through the emulated geometry because Chrome ignores page zoom on a tab under device
+ * emulation (SPIKES finding 19).
+ */
+export function zoomedGeometry(g: Geometry, zoom: number | null | undefined): Geometry {
+  if (!zoom || zoom === 1) return g;
+  return {
+    screen: g.screen,
+    viewport: { width: Math.round(g.viewport.width / zoom), height: Math.round(g.viewport.height / zoom) },
+    dpr: Math.round(g.dpr * zoom * 100) / 100,
+  };
+}
+
 /** How the emulated page is shown in the real tab. */
 export interface Fit {
   /** Zoom from emulated CSS px to the real tab (can be above 1). */

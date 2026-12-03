@@ -5,6 +5,7 @@ import {
   applySimulation, diagnoseTab, forgetTab, getStatus, onChildAttached, onDebuggerDetached, onTabCreated, onTabUpdatedForInherit, onWindowResized, stopSimulation,
 } from './controller';
 import { isAttached } from './engine-cdp';
+import { reconcileGlobals, releaseGlobals } from './globals';
 import { deleteProfile, getAllProfiles, saveProfile } from './profiles';
 import { allTabStates, getTabState, removeTabState } from './state';
 
@@ -67,6 +68,7 @@ chrome.tabs.onCreated.addListener((tab) => {
 chrome.tabs.onRemoved.addListener((tabId) => {
   forgetTab(tabId);
   void removeTabState(tabId);
+  void releaseGlobals(tabId);
 });
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
@@ -84,6 +86,8 @@ void (async () => {
       await updateBadge(state.tabId, null);
     }
   }
+  // Browser-wide settings outlive a crash (they are Chrome settings): undo them if no tab uses them.
+  await reconcileGlobals((tabId) => isAttached(tabId));
 })();
 
 // Test hook used by the end-to-end tests (test/e2e). Harmless in normal use.

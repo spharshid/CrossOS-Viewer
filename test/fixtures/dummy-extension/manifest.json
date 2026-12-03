@@ -1,0 +1,6 @@
+{
+  "manifest_version": 3,
+  "name": "CrossOS Test Dummy",
+  "description": "Stands in for a developer's own extension in the E2E run: it must be disabled while a captured profile without it is applied, and re-enabled on Stop.",
+  "version": "1.0.0"
+}
