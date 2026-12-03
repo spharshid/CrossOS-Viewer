@@ -21,12 +21,19 @@
       <select id="machine"></select>
       <p class="hint">The tab behaves like this machine: its OS (User-Agent, <code>navigator.platform</code>, client hints), screen size, display scaling and scrollbars.</p>
       <p id="scale" class="hint" hidden></p>
+      <p id="fallback" class="hint" hidden>This Chrome blocks the exact timezone/locale override for extensions, so <code>Date</code> and <code>Intl</code> are emulated in JavaScript. Native date pickers still show this machine's format.</p>
+    </section>
+
+    <section class="row team">
+      <button type="button" id="capture" class="secondary">Capture this machine</button>
+      <a href="#" id="manage">Manage profiles…</a>
     </section>
 
     <section class="row">
       <label class="check"><input type="checkbox" id="reload" checked /> Reload tab after applying</label>
     </section>
 
+    <div id="info" class="notice" hidden></div>
     <div id="error" class="notice notice-error" hidden></div>
     <div id="warnings" class="notice notice-warn" hidden></div>
 

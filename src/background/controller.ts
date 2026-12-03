@@ -1,10 +1,12 @@
 // Orchestrates applying / stopping a simulation on a tab.
-import { acceptLanguageFor, canonicalLocale, isValidTimezone, toIcuLocale } from '../shared/locale';
+import { acceptLanguageFor, toIcuLocale } from '../shared/locale';
 import { CLASSIC_SCROLLBAR_CSS, deviceMetricsFor, fitScale, mediaFeaturesFor, styleInjectionScript } from '../shared/layout';
-import { MACHINE_PRESETS, findPreset } from '../shared/presets';
-import type { DisplaySettings, HostInfo, RegionalSettings, ResolvedSimulation, SimulationRequest, StatusResponse, TabState } from '../shared/types';
+import { resolveDisplay, resolveRegional } from '../shared/profile';
+import { regionalPatchScript } from '../shared/regional-patch';
+import type { HostInfo, MachineProfile, ResolvedSimulation, SimulationRequest, StatusResponse, TabState } from '../shared/types';
 import { updateBadge } from './badge';
 import { type OverrideSet, applyOverrides, attach, detach, enableAutoAttach, isAttached, send, type Target } from './engine-cdp';
+import { getAllProfiles } from './profiles';
 import { clearLastStop, getLastStop, getTabState, recordStop, removeTabState, setTabState } from './state';
 import { type BrowserInfo, buildOverride, navigatorPlatformFor, readBrowserInfo } from './ua';
 
@@ -32,39 +34,13 @@ export function cannotAttachReason(url: string | undefined): string | undefined 
   return undefined;
 }
 
-export function resolveRequest(request: SimulationRequest): ResolvedSimulation {
-  const preset = findPreset(request.presetId);
-  if (!preset) throw new Error('Pick a machine (macOS or Windows), or use Stop.');
-  return { preset, regional: resolveRegional(request.regional), display: resolveDisplay(request.display) };
-}
-
-/** Validates and canonicalises a profile's regional layer; null when it changes nothing. */
-export function resolveRegional(r: RegionalSettings | null | undefined): RegionalSettings | null {
-  if (!r) return null;
-  const timezone = r.timezone?.trim() || null;
-  if (timezone && !isValidTimezone(timezone)) throw new Error(`Profile has an unknown timezone "${timezone}".`);
-  let locale: string | null = null;
-  if (r.locale?.trim()) {
-    try {
-      locale = canonicalLocale(r.locale);
-    } catch {
-      throw new Error(`Profile has an invalid locale "${r.locale}".`);
-    }
-  }
-  const hourCycle = r.hourCycle === 'h12' || r.hourCycle === 'h23' ? r.hourCycle : null;
-  return timezone || locale || hourCycle ? { timezone, locale, hourCycle } : null;
-}
-
-/** Keeps only valid display values from a profile; null when it changes nothing. */
-export function resolveDisplay(d: DisplaySettings | null | undefined): DisplaySettings | null {
-  if (!d) return null;
-  const pick = <T extends string>(v: unknown, allowed: readonly T[]): T | null => (allowed.includes(v as T) ? (v as T) : null);
-  const display: DisplaySettings = {
-    colorScheme: pick(d.colorScheme, ['light', 'dark'] as const),
-    reducedMotion: pick(d.reducedMotion, ['reduce', 'no-preference'] as const),
-    forcedColors: pick(d.forcedColors, ['active', 'none'] as const),
-  };
-  return display.colorScheme || display.reducedMotion || display.forcedColors ? display : null;
+/** Snapshot of the chosen profile, re-validated (a stored profile may come from an imported file). */
+export function resolveRequest(request: SimulationRequest, profiles: MachineProfile[]): ResolvedSimulation {
+  const profile = profiles.find((p) => p.id === request.profileId);
+  if (!profile) throw new Error('Pick a machine (macOS or Windows), or use Stop.');
+  const { regional, display, captured, ...preset } = profile;
+  void captured;
+  return { preset, regional: resolveRegional(regional), display: resolveDisplay(display) };
 }
 
 export function overrideSetFor(resolved: ResolvedSimulation, info: BrowserInfo, hostLocale: string, scale = 1): OverrideSet {
@@ -77,6 +53,7 @@ export function overrideSetFor(resolved: ResolvedSimulation, info: BrowserInfo, 
     timezone: r?.timezone ?? null,
     // A clock-only change keeps the host locale and just adds the @hours keyword.
     icuLocale: needsLocale ? toIcuLocale(r?.locale ?? hostLocale, r?.hourCycle) : null,
+    regionalFallback: r ? regionalPatchScript(r) : null,
     metrics: deviceMetricsFor(preset.geometry, preset.scrollbars, scale),
     media: mediaFeaturesFor(resolved.display),
     documentScript: needsClassicCss ? styleInjectionScript(CLASSIC_SCROLLBAR_CSS) : null,
@@ -93,7 +70,7 @@ export async function applySimulation(tabId: number, request: SimulationRequest)
   const blocked = cannotAttachReason(tab.url ?? tab.pendingUrl);
   if (blocked) throw new Error(blocked);
 
-  const resolved = resolveRequest(request);
+  const resolved = resolveRequest(request, await getAllProfiles());
   const scale = fitScale(resolved.preset.geometry.viewport, tabSize(tab));
   const set = overrideSetFor(resolved, await getBrowserInfo(), (await getHostInfo()).locale, scale);
 
@@ -108,9 +85,9 @@ export async function applySimulation(tabId: number, request: SimulationRequest)
       : msg);
   }
 
-  const errors = await applyOverrides({ tabId }, set);
+  const { errors, fallbacks } = await applyOverrides({ tabId }, set);
   const state: TabState = {
-    tabId, request, resolved, appliedAt: Date.now(), scale, errors,
+    tabId, request, resolved, appliedAt: Date.now(), scale, errors, fallbacks,
     children: { attached: {}, failures: {} },
   };
   await setTabState(state); // before auto-attach: child events read this state
@@ -127,7 +104,7 @@ export async function applySimulation(tabId: number, request: SimulationRequest)
 }
 
 export async function stopSimulation(tabId: number, reload: boolean): Promise<void> {
-  await detach(tabId); // detaching clears every CDP override automatically
+  await detach(tabId); // detaching clears every CDP override and injected script automatically
   await removeTabState(tabId);
   await updateBadge(tabId, null);
   if (reload) {
@@ -145,7 +122,7 @@ export async function onChildAttached(source: Target, params: { sessionId: strin
     const state = await getTabState(tabId);
     if (!state) return;
     const set = overrideSetFor(state.resolved, await getBrowserInfo(), (await getHostInfo()).locale, state.scale);
-    const errs = await applyOverrides(child, set, type);
+    const { errors: errs } = await applyOverrides(child, set, type);
     if (type === 'worker' || type === 'shared_worker') {
       // Workers ignore the `platform` field of the UA override (verified in Chrome 153), so patch
       // WorkerNavigator.platform while the worker is still paused, before its script runs.
@@ -191,6 +168,41 @@ export async function onWindowResized(windowId: number): Promise<void> {
   }
 }
 
+// ---------------------------------------------------------------- popups inherit the profile (FR-1.4)
+// Tabs opened from a simulated tab (window.open, OAuth popups, target=_blank links) get the opener's
+// profile as soon as they start loading a real URL. Best effort: the first request may have raced,
+// which is why applying reloads the new tab.
+const inheriting = new Map<number, SimulationRequest>();
+
+export async function onTabCreated(tab: chrome.tabs.Tab): Promise<void> {
+  if (tab.id === undefined || tab.openerTabId === undefined) return;
+  const opener = await getTabState(tab.openerTabId);
+  if (!opener) return;
+  inheriting.set(tab.id, opener.request);
+  await inheritIfReady(tab.id, tab.pendingUrl ?? tab.url);
+}
+
+export async function onTabUpdatedForInherit(tabId: number, changeInfo: { status?: string; url?: string }, tab: chrome.tabs.Tab): Promise<void> {
+  if (!inheriting.has(tabId) || (changeInfo.status !== 'loading' && !changeInfo.url)) return;
+  await inheritIfReady(tabId, changeInfo.url ?? tab.pendingUrl ?? tab.url);
+}
+
+async function inheritIfReady(tabId: number, url: string | undefined): Promise<void> {
+  const request = inheriting.get(tabId);
+  // window.open starts on about:blank before navigating; wait for the real URL.
+  if (!request || !url || url === 'about:blank' || cannotAttachReason(url)) return;
+  inheriting.delete(tabId);
+  try {
+    await applySimulation(tabId, { ...request, autoReload: true });
+  } catch (e) {
+    console.warn('[CrossOS] popup could not inherit the profile', e);
+  }
+}
+
+export function forgetTab(tabId: number): void {
+  inheriting.delete(tabId);
+}
+
 export async function onDebuggerDetached(source: chrome.debugger.Debuggee, reason: string): Promise<void> {
   if (source.tabId === undefined) return;
   await removeTabState(source.tabId);
@@ -211,7 +223,7 @@ export async function getStatus(tabId: number): Promise<StatusResponse> {
   return {
     state,
     host,
-    presets: MACHINE_PRESETS,
+    profiles: await getAllProfiles(),
     lastStop: await getLastStop(tabId),
     canAttach: !reason,
     ...(reason ? { cannotAttachReason: reason } : {}),

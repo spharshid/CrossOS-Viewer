@@ -1,8 +1,9 @@
-import type { ApplyResponse, Message, SimulationRequest, StatusResponse, TabState } from '../shared/types';
+import type { ApplyResponse, MachineProfile, Message, ProfileResponse, SimulationRequest, StatusResponse, TabState } from '../shared/types';
+import { captureThisMachine } from './capture';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const PREFS_KEY = 'prefs';
-const DEFAULT_REQUEST: SimulationRequest = { presetId: 'mbp-14', autoReload: true };
+const DEFAULT_REQUEST: SimulationRequest = { profileId: 'mbp-14', autoReload: true };
 
 let tabId = -1;
 let status: StatusResponse;
@@ -15,16 +16,36 @@ function show(el: HTMLElement, visible: boolean) { el.hidden = !visible; }
 
 function readForm(): SimulationRequest {
   return {
-    presetId: $<HTMLSelectElement>('machine').value,
+    profileId: $<HTMLSelectElement>('machine').value,
     autoReload: $<HTMLInputElement>('reload').checked,
   };
 }
 
 function fillForm(req: SimulationRequest) {
   const select = $<HTMLSelectElement>('machine');
-  select.value = req.presetId;
-  if (!select.value) select.value = DEFAULT_REQUEST.presetId; // saved preset no longer exists
+  select.value = req.profileId;
+  if (!select.value) select.value = DEFAULT_REQUEST.profileId; // saved profile no longer exists
   $<HTMLInputElement>('reload').checked = req.autoReload;
+}
+
+/** Built-in machines grouped by OS, then the team's captured/imported profiles. */
+function renderProfiles(profiles: MachineProfile[]) {
+  const select = $<HTMLSelectElement>('machine');
+  const selected = select.value;
+  select.innerHTML = '';
+  const groups: [string, MachineProfile[]][] = [
+    ['macOS', profiles.filter((p) => !p.captured && p.os === 'mac')],
+    ['Windows', profiles.filter((p) => !p.captured && p.os === 'windows')],
+    ['Captured & imported', profiles.filter((p) => p.captured)],
+  ];
+  for (const [label, list] of groups) {
+    if (!list.length) continue;
+    const group = document.createElement('optgroup');
+    group.label = label;
+    for (const p of list) group.appendChild(new Option(p.name, p.id));
+    select.appendChild(group);
+  }
+  if (selected) select.value = selected;
 }
 
 function renderState(state: TabState | null) {
@@ -42,6 +63,8 @@ function renderState(state: TabState | null) {
     ? `Shown at ${Math.round(state.scale * 100)}% to fit this window. The page still lays out at the machine's full size.`
     : '';
   show(scale, Boolean(scale.textContent));
+  const fallback = $('fallback');
+  show(fallback, Boolean(state?.fallbacks.includes('regional')));
   $<HTMLButtonElement>('stop').disabled = !state;
   $<HTMLButtonElement>('apply').textContent = state ? 'Re-apply to this tab' : 'Apply to this tab';
 
@@ -65,6 +88,12 @@ function showError(msg: string | null) {
   show(el, Boolean(msg));
 }
 
+function showInfo(msg: string | null) {
+  const el = $('info');
+  el.textContent = msg ?? '';
+  show(el, Boolean(msg));
+}
+
 async function init() {
   // ?tabId= lets tests (and the popup opened as a normal page) target a specific tab.
   const forced = Number(new URLSearchParams(location.search).get('tabId'));
@@ -76,21 +105,12 @@ async function init() {
     tabId = tab.id;
   }
   status = await send<StatusResponse>({ type: 'getStatus', tabId });
-
-  // Machine options
-  const select = $<HTMLSelectElement>('machine');
-  select.innerHTML = '';
-  for (const [os, label] of [['mac', 'macOS'], ['windows', 'Windows']] as const) {
-    const group = document.createElement('optgroup');
-    group.label = label;
-    for (const p of status.presets.filter((x) => x.os === os)) group.appendChild(new Option(p.name, p.id));
-    select.appendChild(group);
-  }
+  renderProfiles(status.profiles);
 
   $('host').textContent = `This machine: ${status.host.uaPlatform || status.host.platform} · Chrome ${status.host.chromeMajor}`;
 
   const prefs = (await chrome.storage.local.get(PREFS_KEY))[PREFS_KEY] as SimulationRequest | undefined;
-  fillForm(status.state?.request ?? (prefs?.presetId ? prefs : DEFAULT_REQUEST));
+  fillForm(status.state?.request ?? (prefs?.profileId ? prefs : DEFAULT_REQUEST));
   renderState(status.state);
 
   if (!status.canAttach) {
@@ -108,6 +128,7 @@ async function init() {
 $('form').addEventListener('submit', async (e) => {
   e.preventDefault();
   showError(null);
+  showInfo(null);
   const request = readForm();
   await chrome.storage.local.set({ [PREFS_KEY]: request });
   const btn = $<HTMLButtonElement>('apply');
@@ -126,6 +147,30 @@ $('stop').addEventListener('click', async () => {
   showError(null);
   await send({ type: 'stop', tabId, reload: $<HTMLInputElement>('reload').checked });
   renderState(null);
+});
+
+$('capture').addEventListener('click', async () => {
+  showError(null);
+  showInfo(null);
+  try {
+    let viewport = null;
+    try {
+      const tab = await chrome.tabs.get(tabId);
+      if (tab.width && tab.height) viewport = { width: tab.width, height: tab.height };
+    } catch { /* tab closed */ }
+    const res = await send<ProfileResponse>({ type: 'saveProfile', profile: await captureThisMachine(viewport) });
+    if (!res.ok) return showError(res.error);
+    renderProfiles(await send<MachineProfile[]>({ type: 'getProfiles' }));
+    $<HTMLSelectElement>('machine').value = res.profile.id;
+    showInfo(`Captured "${res.profile.name}". Share it from Manage profiles → Export, so a teammate can import it.`);
+  } catch (e) {
+    showError(e instanceof Error ? e.message : String(e));
+  }
+});
+
+$('manage').addEventListener('click', (e) => {
+  e.preventDefault();
+  void chrome.runtime.openOptionsPage();
 });
 
 init().catch((e) => showError(String(e)));

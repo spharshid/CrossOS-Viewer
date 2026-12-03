@@ -62,17 +62,24 @@ export interface DisplaySettings {
   forcedColors: 'active' | 'none' | null;
 }
 
+/**
+ * A machine profile: a built-in preset (regional/display null = keep this machine's values) or one
+ * captured on a real machine with "Capture this machine" and shared as JSON.
+ */
+export interface MachineProfile extends MachinePreset {
+  regional: RegionalSettings | null;
+  display: DisplaySettings | null;
+  /** Set for captured/imported profiles; absent for built-ins. */
+  captured?: { at: number; chromeVersion: string };
+}
+
 /** What the popup asks the service worker to apply to a tab. */
 export interface SimulationRequest {
-  presetId: string;
-  /** From a machine profile; absent/null = keep this machine's regional settings. */
-  regional?: RegionalSettings | null;
-  /** From a machine profile; absent/null = keep this machine's display settings. */
-  display?: DisplaySettings | null;
+  profileId: string;
   autoReload: boolean;
 }
 
-/** Concrete values applied to a tab, after validation and canonicalisation. */
+/** Concrete values applied to a tab: a snapshot of the profile at apply time. */
 export interface ResolvedSimulation {
   preset: MachinePreset;
   regional: RegionalSettings | null;
@@ -89,6 +96,8 @@ export interface TabState {
   scale: number;
   /** Errors per layer on the main page target, e.g. { identity: "..." }. Empty = all good. */
   errors: Record<string, string>;
+  /** Layers applied through a lower-fidelity fallback, e.g. ["regional"] (JavaScript Date/Intl patch). */
+  fallbacks: string[];
   /** Child targets (OOPIF iframes, workers) that got the profile, and failures per type. */
   children: { attached: Record<string, number>; failures: Record<string, string> };
 }
@@ -104,7 +113,7 @@ export interface HostInfo {
 export interface StatusResponse {
   state: TabState | null;
   host: HostInfo;
-  presets: MachinePreset[];
+  profiles: MachineProfile[];
   lastStop: { reason: string; at: number } | null;
   canAttach: boolean;
   cannotAttachReason?: string;
@@ -113,6 +122,10 @@ export interface StatusResponse {
 export type Message =
   | { type: 'getStatus'; tabId: number }
   | { type: 'apply'; tabId: number; request: SimulationRequest }
-  | { type: 'stop'; tabId: number; reload: boolean };
+  | { type: 'stop'; tabId: number; reload: boolean }
+  | { type: 'getProfiles' }
+  | { type: 'saveProfile'; profile: unknown }
+  | { type: 'deleteProfile'; id: string };
 
 export type ApplyResponse = { ok: true; state: TabState } | { ok: false; error: string };
+export type ProfileResponse = { ok: true; profile: MachineProfile } | { ok: false; error: string };

@@ -188,8 +188,8 @@ Timezone, locale and clock are per-machine user settings, not OS behaviour, so b
 
 ### 5.9 Profiles, capture, diagnostics (M3–M4)
 - **FR-9.1** (M4) **Environment report**: a side panel shows what the page sees (Appendix A fields) per frame, with ✅/⚠️ against the active profile, plus "Copy as Markdown" for bug tickets.
-- **FR-9.2** (M3) **Capture this machine**: one click runs the same probe on the *host* (no overrides) and saves it as a profile, including OS identity and UA-CH values, timezone, locale, hour cycle, measured viewport, screen/avail, DPR, scrollbar mode/width, display preferences and resolved fonts. The person capturing needs no knowledge of what matters.
-- **FR-9.3** (M3) Import/export profile JSON (file and copy/paste), so a profile can travel in a bug ticket or chat. Teams can keep a shared folder of their real machines' profiles. Presets are read-only.
+- **FR-9.2** (M3, ✅) **Capture this machine**: one click runs the same probe on the *host* (no overrides) and saves it as a profile, including OS identity and UA-CH values, timezone, locale, hour cycle, measured viewport, screen/avail, DPR, scrollbar mode/width, display preferences and resolved fonts. The person capturing needs no knowledge of what matters.
+- **FR-9.3** (M3, ✅) Import/export profile JSON (file and copy/paste), so a profile can travel in a bug ticket or chat. Teams can keep a shared folder of their real machines' profiles. Presets are read-only.
 - **FR-9.4** (M4) Export a profile as a Playwright `use` block: `viewport`, `deviceScaleFactor`, `userAgent`, `locale`, `timezoneId`, `colorScheme`, `forcedColors`.
 
 ### 5.10 UI (M1 → M4)
@@ -406,7 +406,7 @@ These don't need the extension and prevent the §1 class directly:
 | Debugger infobar is annoying | Per-tab only. Optional no-debugger mode later. |
 | Team treats Safari bugs as "Mac" bugs | §2 triage, the diagnostics header states "Chromium engine. Safari not simulated", Playwright WebKit |
 | Preset numbers inaccurate | M3 capture from real team laptops is the source of truth |
-| **Chrome 158+ rejects timezone/locale overrides from extensions** (SPIKES finding 8) | Decide before M3: (a) JS-level `Date`/`Intl` patch via `Page.addScriptToEvaluateOnNewDocument` + worker `Runtime.evaluate` (lower fidelity, real effort), (b) keep CDP and show the warning, pointing to DevTools → Sensors for that one layer, or (c) both. |
+| **Chrome 158+ rejects timezone/locale overrides from extensions** (SPIKES finding 8) | Decided in M3: (c). CDP first; if refused, a JavaScript `Date`/`Intl` patch in pages, iframes and workers, with a note in the popup. Native date pickers keep the host format. |
 | Over-reliance on the tool | §8 guardrails make the code independent of the environment in the first place |
 
 ---

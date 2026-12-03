@@ -2,11 +2,12 @@
   "manifest_version": 3,
   "name": "CrossOS Viewer",
   "short_name": "CrossOS",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "View your web app as it behaves on macOS or Windows.",
   "minimum_chrome_version": "125",
   "permissions": ["debugger", "storage", "tabs"],
   "background": { "service_worker": "background.js", "type": "module" },
+  "options_ui": { "page": "options.html", "open_in_tab": true },
   "action": {
     "default_popup": "popup.html",
     "default_title": "CrossOS Viewer",

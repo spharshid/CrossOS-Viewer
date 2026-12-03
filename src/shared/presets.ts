@@ -1,4 +1,4 @@
-import type { MachinePreset } from './types';
+import type { MachinePreset, MachineProfile } from './types';
 
 const MAC = { os: 'mac', platformVersion: '15.1.0', architecture: 'arm', bitness: '64', scrollbars: 'overlay' } as const;
 const WINDOWS = { os: 'windows', platformVersion: '15.0.0', architecture: 'x86', bitness: '64', scrollbars: 'classic' } as const;
@@ -20,6 +20,9 @@ export const MACHINE_PRESETS: MachinePreset[] = [
   { ...WINDOWS, id: 'win-15-fhd-125', name: 'Windows laptop 15.6″ FHD · 125% · Windows 11', geometry: { screen: { width: 1536, height: 864 }, viewport: { width: 1536, height: 735 }, dpr: 1.25 } },
   { ...WINDOWS, id: 'win-14-2k8-200', name: 'Windows laptop 14″ 2.8K · 200% · Windows 11', geometry: { screen: { width: 1440, height: 900 }, viewport: { width: 1440, height: 770 }, dpr: 2 } },
 ];
+
+/** Built-ins as profiles: they keep this machine's per-machine settings (regional, display). */
+export const BUILT_IN_PROFILES: MachineProfile[] = MACHINE_PRESETS.map((p) => ({ ...p, regional: null, display: null }));
 
 export function findPreset(id: string | null | undefined): MachinePreset | null {
   if (!id) return null;

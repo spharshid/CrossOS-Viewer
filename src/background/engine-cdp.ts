@@ -12,6 +12,8 @@ export interface OverrideSet {
   ua: UserAgentOverride;
   timezone: string | null;
   icuLocale: string | null;
+  /** Date/Intl patch used when Chrome refuses the timezone/locale override (SPIKES finding 8). */
+  regionalFallback: string | null;
   /** Emulation.setDeviceMetricsOverride params; only for the top-level page (iframes inherit it). */
   metrics: object | null;
   /** Emulation.setEmulatedMedia features. */
@@ -38,12 +40,32 @@ function message(e: unknown): string {
   return raw;
 }
 
+/** Runs a script before any page/worker script: on every new document, or right away in a paused worker. */
+async function injectScript(target: Target, source: string, targetType: string): Promise<void> {
+  if (DOCUMENT_TARGETS.has(targetType)) {
+    // Without Page.enable the script only runs in the current document and is lost on reload (SPIKES finding 12).
+    await send(target, 'Page.enable');
+    await send(target, 'Page.addScriptToEvaluateOnNewDocument', { source, runImmediately: true });
+  } else {
+    await send(target, 'Runtime.evaluate', { expression: source });
+  }
+}
+
+export interface LayerReport {
+  /** Layers that could not be applied, with a readable reason. */
+  errors: Record<string, string>;
+  /** Layers applied through a lower-fidelity fallback. */
+  fallbacks: string[];
+}
+
 /**
  * Applies every override layer to one target. Each layer is independent: a failure is recorded and
  * the remaining layers still apply (NFR: never fail silently, never fail everything).
  */
-export async function applyOverrides(target: Target, set: OverrideSet, targetType = 'page'): Promise<Record<string, string>> {
+export async function applyOverrides(target: Target, set: OverrideSet, targetType = 'page'): Promise<LayerReport> {
   const errors: Record<string, string> = {};
+  const fallbacks: string[] = [];
+  const regionalFailures: Record<string, string> = {};
   try {
     await send(target, 'Emulation.setUserAgentOverride', set.ua);
   } catch (e) {
@@ -58,14 +80,24 @@ export async function applyOverrides(target: Target, set: OverrideSet, targetTyp
     try {
       await send(target, 'Emulation.setTimezoneOverride', { timezoneId: set.timezone });
     } catch (e) {
-      errors.timezone = message(e);
+      regionalFailures.timezone = message(e);
     }
   }
   if (set.icuLocale) {
     try {
       await send(target, 'Emulation.setLocaleOverride', { locale: set.icuLocale });
     } catch (e) {
-      errors.locale = message(e);
+      regionalFailures.locale = message(e);
+    }
+  }
+  // Chrome 158+ refuses these for extensions, and workers lack the Emulation domain: patch Date/Intl instead.
+  if (Object.keys(regionalFailures).length) {
+    try {
+      if (!set.regionalFallback) throw new Error('no fallback');
+      await injectScript(target, set.regionalFallback, targetType);
+      fallbacks.push('regional');
+    } catch {
+      Object.assign(errors, regionalFailures);
     }
   }
   if (set.metrics && targetType === 'page') {
@@ -92,7 +124,7 @@ export async function applyOverrides(target: Target, set: OverrideSet, targetTyp
   }
   if (set.documentScript && DOCUMENT_TARGETS.has(targetType)) {
     try {
-      await send(target, 'Page.addScriptToEvaluateOnNewDocument', { source: set.documentScript, runImmediately: true });
+      await injectScript(target, set.documentScript, targetType);
     } catch (e) {
       errors.scrollbars = message(e);
     }
@@ -100,7 +132,7 @@ export async function applyOverrides(target: Target, set: OverrideSet, targetTyp
   if (targetType !== 'page' && Object.keys(errors).length) {
     console.debug(`[CrossOS] ${targetType} target: some overrides unsupported`, errors);
   }
-  return errors;
+  return { errors, fallbacks };
 }
 
 export async function enableAutoAttach(target: Target): Promise<void> {

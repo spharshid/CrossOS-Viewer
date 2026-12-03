@@ -1,9 +1,14 @@
 // Service worker entry. All listeners are registered synchronously at top level (MV3 requirement).
-import type { ApplyResponse, Message } from '../shared/types';
+import type { ApplyResponse, Message, ProfileResponse } from '../shared/types';
 import { updateBadge } from './badge';
-import { applySimulation, getStatus, onChildAttached, onDebuggerDetached, onWindowResized, stopSimulation } from './controller';
+import {
+  applySimulation, forgetTab, getStatus, onChildAttached, onDebuggerDetached, onTabCreated, onTabUpdatedForInherit, onWindowResized, stopSimulation,
+} from './controller';
 import { isAttached } from './engine-cdp';
+import { deleteProfile, getAllProfiles, saveProfile } from './profiles';
 import { allTabStates, getTabState, removeTabState } from './state';
+
+const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 chrome.runtime.onMessage.addListener((msg: Message, _sender, sendResponse) => {
   (async () => {
@@ -14,10 +19,21 @@ chrome.runtime.onMessage.addListener((msg: Message, _sender, sendResponse) => {
         try {
           return { ok: true, state: await applySimulation(msg.tabId, msg.request) } satisfies ApplyResponse;
         } catch (e) {
-          return { ok: false, error: e instanceof Error ? e.message : String(e) } satisfies ApplyResponse;
+          return { ok: false, error: errorText(e) } satisfies ApplyResponse;
         }
       case 'stop':
         await stopSimulation(msg.tabId, msg.reload);
+        return { ok: true };
+      case 'getProfiles':
+        return getAllProfiles();
+      case 'saveProfile':
+        try {
+          return { ok: true, profile: await saveProfile(msg.profile) } satisfies ProfileResponse;
+        } catch (e) {
+          return { ok: false, error: errorText(e) } satisfies ProfileResponse;
+        }
+      case 'deleteProfile':
+        await deleteProfile(msg.id);
         return { ok: true };
       default:
         return { ok: false, error: 'Unknown message' };
@@ -41,12 +57,19 @@ chrome.windows.onBoundsChanged.addListener((window) => {
   if (window.id !== undefined) void onWindowResized(window.id);
 });
 
+// Popups and tabs opened from a simulated tab inherit its profile.
+chrome.tabs.onCreated.addListener((tab) => {
+  void onTabCreated(tab);
+});
+
 chrome.tabs.onRemoved.addListener((tabId) => {
+  forgetTab(tabId);
   void removeTabState(tabId);
 });
 
-// Keep the per-tab badge in place across navigations.
-chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  void onTabUpdatedForInherit(tabId, changeInfo, tab);
+  // Keep the per-tab badge in place across navigations.
   if (changeInfo.status !== 'loading') return;
   void getTabState(tabId).then((state) => { if (state) void updateBadge(tabId, state); });
 });
@@ -62,4 +85,4 @@ void (async () => {
 })();
 
 // Test hook used by the end-to-end tests (test/e2e). Harmless in normal use.
-(globalThis as Record<string, unknown>).__crossos = { applySimulation, stopSimulation, getStatus };
+(globalThis as Record<string, unknown>).__crossos = { applySimulation, stopSimulation, getStatus, saveProfile, getAllProfiles };

@@ -42,3 +42,6 @@ button.secondary { background: var(--bg); color: var(--fg); border-color: var(--
 button:disabled { opacity: 0.5; cursor: default; }
 footer { margin-top: 10px; border-top: 1px solid var(--border); padding-top: 8px; }
 .host { margin: 0; font-size: 11.5px; color: var(--muted); }
+.team { display: flex; align-items: center; gap: 12px; }
+.team button { flex: 0 0 auto; padding: 6px 10px; }
+a { color: var(--primary); }

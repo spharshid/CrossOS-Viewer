@@ -54,7 +54,7 @@ try {
   // ---------------------------------------------------------------- 2. MacBook Pro 14 on the page, iframe, worker, headers
   console.log('\n2. MacBook Pro 14 (main page, cross-site iframe, worker, request headers, geometry)');
   const tabId = await tabIdOf(`${BASE}/env-probe.html`);
-  const state = await apply(tabId, { presetId: 'mbp-14', autoReload: false });
+  const state = await apply(tabId, { profileId: 'mbp-14', autoReload: false });
   check(Object.keys(state.errors).length === 0, 'applied without errors', JSON.stringify(state.errors));
   await page.reload({ waitUntil: 'load' });
   const probe = await page.evaluate(() => window.__probe);
@@ -98,7 +98,7 @@ try {
 
   // ---------------------------------------------------------------- 4. Re-apply as a Windows laptop
   console.log('\n4. Re-apply as Windows laptop 14" FHD @150%');
-  const s2 = await apply(tabId, { presetId: 'win-14-fhd-150', autoReload: false });
+  const s2 = await apply(tabId, { profileId: 'win-14-fhd-150', autoReload: false });
   await page.reload({ waitUntil: 'load' });
   const p2 = (await page.evaluate(() => window.__probe)).main;
   check(p2.env.platform === 'Win32', 'navigator.platform = Win32', p2.env.platform);
@@ -111,35 +111,86 @@ try {
   check(f2.env.scrollbarWidth > 0, 'cross-site iframe: classic scrollbars again (no stale hidden state)', f2.env.scrollbarWidth);
   check(Object.keys(s2.errors).length === 0, 'no errors on re-apply', JSON.stringify(s2.errors));
 
-  // ---------------------------------------------------------------- 5. Profile with regional + display layers
-  // Captured/imported profiles (M3) carry the other machine's timezone, locale, clock and display settings.
-  console.log('\n5. macOS profile with regional + display layers: Asia/Tokyo / en-GB / 12-hour, dark, reduced motion, forced colors');
-  const display = { colorScheme: 'dark', reducedMotion: 'reduce', forcedColors: 'active' };
-  const s3 = await apply(tabId, { presetId: 'mbp-14', regional: { timezone: 'Asia/Tokyo', locale: 'en-GB', hourCycle: 'h12' }, display, autoReload: false });
-  // Chrome 158 rejects timezone/locale overrides from extensions (SPIKES finding 8): the layer must then be
-  // reported as an error while every other layer still applies.
-  const regionalBlocked = /does not let extensions/.test(`${s3.errors.timezone} ${s3.errors.locale}`);
-  const otherErrors = Object.keys(s3.errors).filter((k) => !(regionalBlocked && (k === 'timezone' || k === 'locale')));
-  check(otherErrors.length === 0, 'all other layers applied without errors', JSON.stringify(s3.errors));
+  // ---------------------------------------------------------------- 5. Capture this machine (popup UI)
+  console.log('\n5. Capture this machine');
+  const popup2 = await browser.newPage();
+  await popup2.goto(`chrome-extension://${extensionId}/popup.html?tabId=${tabId}`, { waitUntil: 'networkidle0' });
+  await popup2.click('#capture');
+  await popup2.waitForFunction(() => !document.getElementById('info').hidden || !document.getElementById('error').hidden, { timeout: 5000 });
+  const captureError = await popup2.$eval('#error', (el) => (el.hidden ? '' : el.textContent));
+  check(!captureError, 'capture succeeded', captureError);
+  const capturedList = (await sw.evaluate(() => globalThis.__crossos.getAllProfiles())).filter((x) => x.captured);
+  const cap = capturedList[0];
+  check(capturedList.length === 1 && cap.os === (hostPlatform.startsWith('Win') ? 'windows' : 'mac'), 'captured profile has this machine\'s OS', cap?.os);
+  check(cap?.regional?.timezone === p0.env.timeZone && cap?.scrollbars === (p0.env.scrollbarWidth > 0 ? 'classic' : 'overlay'), 'captured timezone and scrollbar mode match this machine', `${cap?.regional?.timezone} ${cap?.scrollbars}`);
+  check(await popup2.$eval('#machine', (el, id) => el.value === id, cap?.id), 'popup selects the captured profile');
+  await popup2.close();
+
+  // ---------------------------------------------------------------- 6. Import a teammate's profile (options page)
+  console.log('\n6. Import a teammate\'s profile on the Manage profiles page');
+  const teammate = {
+    format: 'crossos-viewer-profile', version: 1,
+    profile: {
+      id: 'cap-teammate', name: "Teammate's MacBook (Tokyo)", os: 'mac', platformVersion: '15.1.0', architecture: 'arm', bitness: '64',
+      geometry: { screen: { width: 1512, height: 982 }, viewport: { width: 1512, height: 855 }, dpr: 2 }, scrollbars: 'overlay',
+      regional: { timezone: 'Asia/Tokyo', locale: 'en-GB', hourCycle: 'h12' },
+      display: { colorScheme: 'dark', reducedMotion: 'reduce', forcedColors: 'active' },
+      captured: { at: 1764000000000, chromeVersion: '158.0.0.0' },
+    },
+  };
+  const options = await browser.newPage();
+  const optionErrors = [];
+  options.on('pageerror', (e) => optionErrors.push(String(e)));
+  await options.goto(`chrome-extension://${extensionId}/options.html`, { waitUntil: 'networkidle0' });
+  await options.$eval('#paste', (el, text) => { el.value = text; }, JSON.stringify(teammate));
+  await options.click('#import');
+  await options.waitForSelector('tr[data-id="cap-teammate"]', { timeout: 5000 });
+  const rows = await options.$$eval('#profiles tbody tr', (trs) => trs.length);
+  check(rows === 8, 'options page lists 6 built-in + captured + imported profiles', rows);
+  await options.$eval('#paste', (el) => { el.value = '{"os":"linux"}'; });
+  await options.click('#import');
+  await options.waitForFunction(() => !document.getElementById('error').hidden, { timeout: 5000 });
+  check(/"os"/.test(await options.$eval('#error', (el) => el.textContent)), 'invalid import is rejected with a clear message');
+  check(optionErrors.length === 0, 'options page has no script errors', optionErrors.join('; '));
+  await options.screenshot({ path: path.join(outDir, 'options.png'), fullPage: true });
+  await options.close();
+
+  // ---------------------------------------------------------------- 7. Apply the imported profile: regional + display layers
+  console.log('\n7. Apply the teammate\'s profile: Asia/Tokyo / en-GB / 12-hour, dark, reduced motion, forced colors');
+  const s3 = await apply(tabId, { profileId: 'cap-teammate', autoReload: false });
+  check(Object.keys(s3.errors).length === 0, 'all layers applied without errors', JSON.stringify(s3.errors));
+  console.log(`  ℹ regional layer applied via ${s3.fallbacks.includes('regional') ? 'JavaScript Date/Intl patch (Chrome refused the CDP override)' : 'CDP override'}`);
   await page.reload({ waitUntil: 'load' });
   const rp = await page.evaluate(() => window.__probe);
-  check(rp.main.env.platform === 'MacIntel', 'identity still macOS', rp.main.env.platform);
+  check(rp.main.env.platform === 'MacIntel', 'identity is macOS', rp.main.env.platform);
   check(rp.main.env.language === 'en-GB', 'navigator.language = en-GB', rp.main.env.language);
   check(rp.main.headers['accept-language'] === 'en-GB,en;q=0.9', 'Accept-Language header = en-GB', rp.main.headers['accept-language']);
+  check(rp.main.env.timeZone === 'Asia/Tokyo', 'Intl timezone = Asia/Tokyo', rp.main.env.timeZone);
+  check(String(rp.main.env.intlLocale).startsWith('en-GB') && rp.main.env.hourCycle === 'h12', 'Intl locale en-GB with 12-hour clock', `${rp.main.env.intlLocale} ${rp.main.env.hourCycle}`);
+  check(rp.main.env.sampleDate.startsWith('18/11/2026') && /3:30:00\s?pm/i.test(rp.main.env.sampleDate), 'dates format as en-GB 12-hour', rp.main.env.sampleDate);
+  check(rp.main.env.utcOfLocal === '2026-11-18T06:30:00.000Z' && rp.main.env.utcOfLocalString === '2026-11-18T06:30:00.000Z', 'local 15:30 converts to 06:30Z (the UTC payload case)', `${rp.main.env.utcOfLocal} ${rp.main.env.utcOfLocalString}`);
+  check(rp.main.env.tzOffset === -540, 'getTimezoneOffset() = -540', rp.main.env.tzOffset);
+  check(rp.frame.env.timeZone === 'Asia/Tokyo' && rp.frame.env.utcOfLocal === '2026-11-18T06:30:00.000Z', 'cross-site iframe: Tokyo time', `${rp.frame.env.timeZone} ${rp.frame.env.utcOfLocal}`);
+  check(rp.worker.env.timeZone === 'Asia/Tokyo' && rp.worker.env.utcOfLocal === '2026-11-18T06:30:00.000Z' && String(rp.worker.env.intlLocale).startsWith('en-GB'), 'worker: Tokyo time and en-GB locale', `${rp.worker.env.timeZone} ${rp.worker.env.utcOfLocal} ${rp.worker.env.intlLocale}`);
   check(rp.main.env.prefersDark && rp.main.env.prefersReducedMotion && rp.main.env.forcedColors, 'media queries: dark, reduced motion, forced colors', JSON.stringify({ dark: rp.main.env.prefersDark, motion: rp.main.env.prefersReducedMotion, forced: rp.main.env.forcedColors }));
   check(rp.frame.env.prefersDark === true, 'cross-site iframe: prefers-color-scheme dark', rp.frame.env.prefersDark);
-  if (regionalBlocked) {
-    console.log(`  ⚠ timezone/locale overrides rejected by this Chrome; reported to the user as: "${s3.errors.timezone}"`);
-  } else {
-    check(rp.main.env.timeZone === 'Asia/Tokyo', 'Intl timezone = Asia/Tokyo', rp.main.env.timeZone);
-    check(rp.main.env.intlLocale === 'en-GB-u-hc-h12' && rp.main.env.hourCycle === 'h12', 'Intl locale en-GB with 12-hour clock', `${rp.main.env.intlLocale} ${rp.main.env.hourCycle}`);
-    check(rp.main.env.sampleDate.startsWith('18/11/2026') && /3:30:00\s?pm/i.test(rp.main.env.sampleDate), 'dates format as en-GB 12-hour', rp.main.env.sampleDate);
-    check(rp.frame.env.timeZone === 'Asia/Tokyo', 'cross-site iframe: timezone = Asia/Tokyo', rp.frame.env.timeZone);
-    check(rp.worker.env.timeZone === 'Asia/Tokyo' && String(rp.worker.env.intlLocale).startsWith('en-GB'), 'worker: timezone and locale applied', `${rp.worker.env.timeZone} ${rp.worker.env.intlLocale}`);
-  }
+  const popup3 = await browser.newPage();
+  await popup3.goto(`chrome-extension://${extensionId}/popup.html?tabId=${tabId}`, { waitUntil: 'networkidle0' });
+  check((await popup3.$eval('#fallback', (el) => !el.hidden)) === s3.fallbacks.includes('regional'), 'popup explains the JavaScript fallback when it is used');
+  await popup3.close();
 
-  // ---------------------------------------------------------------- 6. Stop restores the host
-  console.log('\n6. Stop restores the host environment');
+  // ---------------------------------------------------------------- 8. Popups inherit the profile
+  console.log('\n8. A popup opened from the simulated tab inherits the profile');
+  const popupTarget = browser.waitForTarget((t) => t.url().includes('env-probe.html?popup'), { timeout: 10000 });
+  await page.evaluate((url) => { window.open(url, 'oauth', 'width=600,height=500'); }, `${BASE}/env-probe.html?popup`);
+  const child = await (await popupTarget).page();
+  await child.waitForFunction(async () => (await window.__probe)?.main?.env?.platform === 'MacIntel', { timeout: 10000, polling: 300 }).catch(() => {});
+  const cp = (await child.evaluate(() => window.__probe)).main;
+  check(cp.env.platform === 'MacIntel' && cp.env.timeZone === 'Asia/Tokyo', 'popup window: macOS + Tokyo time', `${cp.env.platform} ${cp.env.timeZone}`);
+  await child.close();
+
+  // ---------------------------------------------------------------- 9. Stop restores the host
+  console.log('\n9. Stop restores the host environment');
   await stop(tabId);
   await page.reload({ waitUntil: 'load' });
   const p3 = (await page.evaluate(() => window.__probe)).main;
@@ -147,6 +198,7 @@ try {
   check(p3.env.timeZone === p0.env.timeZone, 'timezone back to host', p3.env.timeZone);
   check(p3.env.innerWidth === p0.env.innerWidth && p3.env.devicePixelRatio === p0.env.devicePixelRatio, 'viewport and DPR back to host', `${p3.env.innerWidth} ${p3.env.devicePixelRatio}`);
   check(p3.env.prefersDark === p0.env.prefersDark, 'colour scheme back to host');
+  check(p3.env.utcOfLocal === p0.env.utcOfLocal, 'Date conversion back to host', p3.env.utcOfLocal);
   const after = await sw.evaluate((id) => globalThis.__crossos.getStatus(id), tabId);
   check(after.state === null, 'extension debugger session closed and state cleared');
 } catch (e) {

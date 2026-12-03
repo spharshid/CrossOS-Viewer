@@ -8,11 +8,11 @@ Use it to:
 
 There is nothing to configure: pick a profile, apply, then use the app and DevTools as usual (Console, Network, Elements) to see what changes.
 
-Coming next: **Capture this machine + import** (M3): a teammate captures their Mac once and anyone can apply that exact machine. Later: keyboard modifiers and fonts. See the roadmap.
+Coming next: keyboard modifiers (⌘ ⇄ Ctrl), stand-in system fonts and a diagnostics panel (M4). See the roadmap.
 
-> **Status: Milestone 2 (v0.2).** Machine presets: OS identity, screen size and display scaling, scrollbars. See [docs/PLAN.md](docs/PLAN.md) for the roadmap.
+> **Status: Milestone 3 (v0.3).** Machine presets (OS identity, screen and scaling, scrollbars) plus **Capture this machine / import**: reproduce a teammate's exact machine, including their timezone, locale, clock and display settings. See [docs/PLAN.md](docs/PLAN.md) for the roadmap.
 
-## What it does (v0.2)
+## What it does (v0.3)
 
 Pick a machine, for example **MacBook Pro 14″** or **Windows laptop 14″ FHD · 150%**, and the tab behaves like it:
 
@@ -24,7 +24,14 @@ Pick a machine, for example **MacBook Pro 14″** or **Windows laptop 14″ FHD 
 
 It applies to the page, cross-site iframes and Web Workers, from the very first script on the page.
 
-Built-in presets keep your own timezone, locale, clock, dark mode, reduced motion and contrast settings, because those depend on the machine, not on the OS. A captured profile (M3) will carry the other machine's values. Note: Chrome 158+ no longer lets extensions change the timezone or `Intl` locale (only `navigator.language` and `Accept-Language`); see [docs/SPIKES.md](docs/SPIKES.md).
+Built-in presets keep your own timezone, locale, clock, dark mode, reduced motion and contrast settings, because those depend on the machine, not on the OS. A **captured profile** carries the other machine's values:
+
+| Layer (captured profiles) | What the page sees |
+|---|---|
+| **Timezone, locale, clock** | `Date` (local time, `getTimezoneOffset()`, `toString()`), `Intl` defaults, `toLocaleString()`, `navigator.language(s)`, `Accept-Language` |
+| **Display** | `prefers-color-scheme`, `prefers-reduced-motion`, `forced-colors` |
+
+Chrome 158+ no longer lets extensions change the timezone or `Intl` locale directly, so on those versions the extension emulates `Date` and `Intl` in JavaScript (the popup says so). Native date pickers still show your own format. Details in [docs/SPIKES.md](docs/SPIKES.md).
 
 **Not simulated:** Safari/WebKit engine behaviour (use Playwright WebKit), native rendering (font smoothing, native date pickers and dropdowns).
 
@@ -57,8 +64,19 @@ While active, Chrome shows a *"CrossOS Viewer started debugging this browser"* b
 
 Each tab is independent, so you can put a macOS tab and a Windows tab side by side.
 
-To check what the page sees, open DevTools on the tab, for example:
-- Console: `navigator.platform`, `navigator.userAgent`, `navigator.userAgentData.platform`, `innerWidth`, `devicePixelRatio`
+### Reproduce a teammate's machine
+
+1. The teammate opens the popup on their machine and clicks **Capture this machine**. Everything is recorded automatically: OS, screen, scaling, scrollbars, timezone, locale, clock, display settings.
+2. They open **Manage profiles…**, click **Export** (or **Copy**) and send you the file or text.
+3. You open **Manage profiles…**, choose the file (or paste the text) and click **Import**.
+4. Pick their profile in the popup and **Apply**. Popups and new tabs opened from that tab (OAuth, `window.open`) get the same profile.
+
+Teams can keep a shared folder of their real machines' profiles.
+
+### Check what the page sees
+
+Open DevTools on the tab, for example:
+- Console: `navigator.platform`, `navigator.userAgent`, `navigator.userAgentData.platform`, `innerWidth`, `devicePixelRatio`, `new Date().toString()`, `Intl.DateTimeFormat().resolvedOptions()`
 - Network: the `User-Agent` and `Sec-CH-UA-Platform` request headers
 
 ## Tests
@@ -80,8 +98,9 @@ Screenshots and the probe JSON go to `test/e2e/output/`.
 
 ```
 src/background/   service worker: controller, CDP engine, UA builder, state, badge
-src/popup/        popup UI
-src/shared/       types, machine presets, locale + layout helpers (pure, unit-tested)
+src/popup/        popup UI, Capture this machine
+src/options/      Manage profiles page (import, export, rename, delete)
+src/shared/       types, machine presets, profile validation, locale + layout helpers, Date/Intl patch (pure, unit-tested)
 public/           manifest.json, icons
 test/unit/        Vitest
 test/e2e/         Puppeteer end-to-end run

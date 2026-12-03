@@ -36,5 +36,9 @@ self.collectEnvironment = async function collectEnvironment() {
     hourCycle: new Intl.DateTimeFormat(undefined, { hour: 'numeric' }).resolvedOptions().hourCycle ?? null,
     language: nav.language,
     sampleDate: new Date(2026, 10, 18, 15, 30).toLocaleString(),
+    // The UTC payload case: a wall-clock time picked by the user, converted to UTC ISO.
+    utcOfLocal: new Date(2026, 10, 18, 15, 30).toISOString(),
+    utcOfLocalString: new Date('2026-11-18T15:30').toISOString(),
+    tzOffset: new Date(2026, 10, 18).getTimezoneOffset(),
   };
 };

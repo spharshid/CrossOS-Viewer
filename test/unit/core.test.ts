@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { CLASSIC_SCROLLBAR_CSS, deviceMetricsFor, fitScale, mediaFeaturesFor, styleInjectionScript } from '../../src/shared/layout';
 import { acceptLanguageFor, canonicalLocale, isValidTimezone, toIcuLocale } from '../../src/shared/locale';
-import { MACHINE_PRESETS, findPreset } from '../../src/shared/presets';
-import type { ResolvedSimulation, TabState } from '../../src/shared/types';
+import { BUILT_IN_PROFILES, MACHINE_PRESETS, findPreset } from '../../src/shared/presets';
+import { exportProfile, parseProfile, profileFileName } from '../../src/shared/profile';
+import { regionalPatchScript, type RegionalPatchConfig } from '../../src/shared/regional-patch';
+import type { MachineProfile, ResolvedSimulation, TabState } from '../../src/shared/types';
+import vm from 'node:vm';
 import { buildOverride, buildUserAgent, type BrowserInfo } from '../../src/background/ua';
 import { resolveRequest, overrideSetFor, cannotAttachReason } from '../../src/background/controller';
 import { badgeFor } from '../../src/background/badge';
@@ -98,30 +101,31 @@ describe('User-Agent override', () => {
 });
 
 describe('request resolution', () => {
-  it('resolves a machine preset', () => {
-    expect(resolveRequest({ presetId: 'win-14-fhd-150', autoReload: true }).preset.os).toBe('windows');
+  const custom = (extra: Partial<MachineProfile>): MachineProfile[] => [...BUILT_IN_PROFILES, { ...BUILT_IN_PROFILES[0]!, id: 'cap-x', captured: { at: 1, chromeVersion: '' }, ...extra }];
+  const req = (profileId: string) => ({ profileId, autoReload: true });
+  it('resolves a built-in machine', () => {
+    expect(resolveRequest(req('win-14-fhd-150'), BUILT_IN_PROFILES).preset.os).toBe('windows');
   });
-  it('keeps host regional and display settings when the profile has none', () => {
-    const r = resolveRequest({ presetId: 'mbp-14', autoReload: true });
+  it('keeps host regional and display settings for built-ins', () => {
+    const r = resolveRequest(req('mbp-14'), BUILT_IN_PROFILES);
     expect(r.regional).toBeNull();
     expect(r.display).toBeNull();
-    expect(resolveRequest({ presetId: 'mbp-14', regional: { timezone: ' ', locale: null, hourCycle: null }, autoReload: true }).regional).toBeNull();
+    expect(r.preset).not.toHaveProperty('regional');
   });
-  it('validates and canonicalises a profile regional layer', () => {
-    const r = resolveRequest({ presetId: 'mbp-14', regional: { timezone: ' Asia/Kolkata ', locale: 'en-gb', hourCycle: 'h12' }, autoReload: true });
+  it('takes regional and display layers from a captured profile, re-validated', () => {
+    const r = resolveRequest(req('cap-x'), custom({ regional: { timezone: ' Asia/Kolkata ', locale: 'en-gb', hourCycle: 'h12' }, display: { colorScheme: 'dark', reducedMotion: 'sometimes', forcedColors: null } as never }));
     expect(r.regional).toEqual({ timezone: 'Asia/Kolkata', locale: 'en-GB', hourCycle: 'h12' });
-    expect(() => resolveRequest({ presetId: 'mbp-14', regional: { timezone: 'Nope/Zone', locale: null, hourCycle: null }, autoReload: true })).toThrow(/unknown timezone/);
-  });
-  it('keeps only valid display values from a profile', () => {
-    const display = { colorScheme: 'dark', reducedMotion: 'sometimes', forcedColors: null } as never;
-    expect(resolveRequest({ presetId: 'mbp-14', display, autoReload: true }).display).toEqual({ colorScheme: 'dark', reducedMotion: null, forcedColors: null });
+    expect(r.display).toEqual({ colorScheme: 'dark', reducedMotion: null, forcedColors: null });
+    expect(() => resolveRequest(req('cap-x'), custom({ regional: { timezone: 'Nope/Zone', locale: null, hourCycle: null } }))).toThrow(/unknown timezone/);
   });
   it('maps the regional layer to CDP overrides', () => {
     const none = overrideSetFor(resolved(), info, 'en-US');
     expect(none).toMatchObject({ timezone: null, icuLocale: null, media: null });
     expect(none.ua).not.toHaveProperty('acceptLanguage');
+    expect(none.regionalFallback).toBeNull();
     const full = overrideSetFor(resolved(mbp, { regional: { timezone: 'Asia/Kolkata', locale: 'en-GB', hourCycle: null } }), info, 'en-US');
     expect(full).toMatchObject({ timezone: 'Asia/Kolkata', icuLocale: 'en_GB' });
+    expect(full.regionalFallback).toContain('"timezone":"Asia/Kolkata"');
     expect(full.ua.acceptLanguage).toBe('en-GB,en');
     const clockOnly = overrideSetFor(resolved(mbp, { regional: { timezone: null, locale: null, hourCycle: 'h23' } }), info, 'en-US');
     expect(clockOnly.icuLocale).toBe('en_US@hours=h23');
@@ -140,7 +144,7 @@ describe('request resolution', () => {
     expect(overrideSetFor(resolved(win), macHost, 'en-US').documentScript).toContain(JSON.stringify(CLASSIC_SCROLLBAR_CSS));
   });
   it('rejects an unknown preset', () => {
-    expect(() => resolveRequest({ presetId: 'linux', autoReload: true })).toThrow(/Pick a machine/);
+    expect(() => resolveRequest(req('linux'), BUILT_IN_PROFILES)).toThrow(/Pick a machine/);
   });
   it('refuses browser-internal pages', () => {
     expect(cannotAttachReason('chrome://extensions')).toBeTruthy();
@@ -151,7 +155,7 @@ describe('request resolution', () => {
 
 describe('badge', () => {
   const state = (scale: number): TabState => ({
-    tabId: 1, request: { presetId: 'mbp-14', autoReload: true }, resolved: resolved(), appliedAt: 0, scale, errors: {}, children: { attached: {}, failures: {} },
+    tabId: 1, request: { profileId: 'mbp-14', autoReload: true }, resolved: resolved(), appliedAt: 0, scale, errors: {}, fallbacks: [], children: { attached: {}, failures: {} },
   });
   it('shows the simulated machine', () => {
     const b = badgeFor(state(1));
@@ -160,5 +164,73 @@ describe('badge', () => {
     expect(b.title).not.toContain('to fit');
     expect(badgeFor(state(0.7)).title).toContain('Shown at 70% to fit this window');
     expect(badgeFor(null).text).toBe('');
+  });
+});
+
+describe('profile import', () => {
+  const ids = () => 'new-id';
+  const captured = (): Record<string, unknown> => ({
+    id: 'cap-abc', name: "  Priya's MacBook  ", os: 'mac', platformVersion: '15.1.0', architecture: 'arm', bitness: '64',
+    geometry: { screen: { width: 1512, height: 982 }, viewport: { width: 1512, height: 860 }, dpr: 2 }, scrollbars: 'overlay',
+    regional: { timezone: 'Asia/Kolkata', locale: 'en-gb', hourCycle: 'h23' }, display: { colorScheme: 'dark', reducedMotion: 'no-preference', forcedColors: 'none' },
+    captured: { at: 1764000000000, chromeVersion: '158.0.8127.107' },
+  });
+  it('round-trips an exported profile', () => {
+    const p = parseProfile(captured(), ids);
+    expect(p).toMatchObject({ id: 'cap-abc', name: "Priya's MacBook", regional: { locale: 'en-GB' } });
+    expect(parseProfile(exportProfile(p), ids)).toEqual(p);
+    expect(profileFileName(p)).toBe('crossos-profile-priya-s-macbook.json');
+  });
+  it('never overwrites a built-in', () => {
+    expect(parseProfile({ ...captured(), id: 'mbp-14' }, ids).id).toBe('new-id');
+  });
+  it('rejects invalid input with a clear message', () => {
+    expect(() => parseProfile('{nope', ids)).toThrow(/not JSON/);
+    expect(() => parseProfile({ ...captured(), os: 'linux' }, ids)).toThrow(/"os"/);
+    expect(() => parseProfile({ ...captured(), geometry: { screen: { width: 5, height: 5 }, viewport: { width: 1512, height: 860 }, dpr: 2 } }, ids)).toThrow(/geometry.screen/);
+    expect(() => parseProfile({ ...captured(), regional: { timezone: 'Mars/Base' } }, ids)).toThrow(/unknown timezone/);
+    expect(() => parseProfile({ ...captured(), name: '' }, ids)).toThrow(/name/);
+  });
+});
+
+describe('regional fallback (Date/Intl patch)', () => {
+  /** Runs code in a fresh realm (its own Date/Intl) after installing the patch. */
+  const inRealm = (cfg: RegionalPatchConfig, code: string) => vm.runInNewContext(`${regionalPatchScript(cfg)}\n${code}`);
+  const tokyo: RegionalPatchConfig = { timezone: 'Asia/Tokyo', locale: 'en-GB', hourCycle: 'h12' };
+
+  it('interprets local wall-clock time in the profile timezone (the UTC payload case)', () => {
+    expect(inRealm(tokyo, 'new Date(2026, 10, 18, 15, 30).toISOString()')).toBe('2026-11-18T06:30:00.000Z');
+    expect(inRealm(tokyo, "new Date('2026-11-18T15:30').toISOString()")).toBe('2026-11-18T06:30:00.000Z');
+    expect(inRealm(tokyo, "Date.parse('11/18/2026 3:30 PM')")).toBe(Date.UTC(2026, 10, 18, 6, 30));
+  });
+  it('leaves absolute times alone', () => {
+    expect(inRealm(tokyo, "new Date('2026-11-18T15:30:00Z').toISOString()")).toBe('2026-11-18T15:30:00.000Z');
+    expect(inRealm(tokyo, "new Date('2026-11-18').toISOString()")).toBe('2026-11-18T00:00:00.000Z');
+    expect(inRealm(tokyo, "new Date('2026-11-18T15:30:00+05:30').toISOString()")).toBe('2026-11-18T10:00:00.000Z');
+    expect(inRealm(tokyo, 'new Date(0).getTime() === 0 && typeof Date.now() === "number"')).toBe(true);
+  });
+  it('reports local fields, offset and strings in the profile timezone', () => {
+    expect(inRealm(tokyo, 'const d = new Date(Date.UTC(2026, 10, 18, 6, 30)); [d.getHours(), d.getMinutes(), d.getDate(), d.getTimezoneOffset()]')).toEqual([15, 30, 18, -540]);
+    expect(inRealm(tokyo, 'new Date(Date.UTC(2026, 10, 18, 6, 30)).toString()')).toBe('Wed Nov 18 2026 15:30:00 GMT+0900 (Japan Standard Time)');
+    expect(inRealm(tokyo, 'Intl.DateTimeFormat().resolvedOptions().timeZone')).toBe('Asia/Tokyo');
+  });
+  it('applies the default locale and clock', () => {
+    expect(inRealm(tokyo, 'new Date(Date.UTC(2026, 10, 18, 6, 30)).toLocaleString()')).toMatch(/^18\/11\/2026, 3:30:00\s?pm$/i);
+    expect(inRealm(tokyo, 'new Intl.DateTimeFormat().resolvedOptions().locale')).toBe('en-GB');
+    expect(inRealm({ timezone: null, locale: 'de-DE', hourCycle: null }, '(1234.5).toLocaleString()')).toBe('1.234,5');
+    // An explicit locale or timezone from the page still wins.
+    expect(inRealm(tokyo, "new Date(Date.UTC(2026, 10, 18, 6, 30)).toLocaleString('en-US', { timeZone: 'UTC' })")).toMatch(/^11\/18\/2026, 6:30:00\sAM$/);
+  });
+  it('handles DST and local setters', () => {
+    const ny: RegionalPatchConfig = { timezone: 'America/New_York', locale: null, hourCycle: null };
+    expect(inRealm(ny, 'new Date(2026, 6, 1, 12).toISOString()')).toBe('2026-07-01T16:00:00.000Z');
+    expect(inRealm(ny, 'new Date(2026, 11, 1, 12).toISOString()')).toBe('2026-12-01T17:00:00.000Z');
+    expect(inRealm(tokyo, 'const d = new Date(2026, 10, 18, 15, 30); d.setHours(1); d.toISOString()')).toBe('2026-11-17T16:30:00.000Z');
+  });
+  it('keeps Date and Intl usable, and installs only once per realm', () => {
+    expect(inRealm(tokyo, 'new Date() instanceof Date && Date.prototype.constructor === Date && typeof Date() === "string"')).toBe(true);
+    expect(inRealm(tokyo, 'new Intl.DateTimeFormat() instanceof Intl.DateTimeFormat')).toBe(true);
+    // Installed twice (runImmediately + new document) must not double-shift.
+    expect(vm.runInNewContext(`${regionalPatchScript(tokyo)}${regionalPatchScript(tokyo)} new Date(2026, 10, 18, 15, 30).toISOString()`)).toBe('2026-11-18T06:30:00.000Z');
   });
 });

@@ -12,7 +12,9 @@ A general-purpose Manifest V3 Chrome extension that makes one tab behave as if i
 - Re-apply = detach + attach, so no stale override survives.
 - Child targets (cross-site iframes, workers) use flat auto-attach (`Target.setAutoAttach {flatten, waitForDebuggerOnStart}`, Chrome 125+). Auto-attach is **not recursive**, so it is re-enabled on each iframe child. Children always get `Runtime.runIfWaitingForDebugger` in a `finally`.
 - Workers ignore the UA override's `platform` → patched with `Runtime.evaluate` while paused (verified, SPIKES S3).
-- Locale → ICU format (`en_GB`). Clock = ICU keyword `@hours=h12|h23` (verified, S1). `acceptLanguage` is a plain list (`en-GB,en`); Chrome adds the q-values. **Chrome 158 rejects `setTimezoneOverride`/`setLocaleOverride` from extensions** (SPIKES 8): the layer reports an error; decision pending (PLAN §12).
+- Locale → ICU format (`en_GB`). Clock = ICU keyword `@hours=h12|h23` (verified, S1). `acceptLanguage` is a plain list (`en-GB,en`); Chrome adds the q-values. **Chrome 158 rejects `setTimezoneOverride`/`setLocaleOverride` from extensions** (SPIKES 8): the engine then injects a JavaScript `Date`/`Intl` patch (`src/shared/regional-patch.ts`, self-contained because it is serialised) and records `state.fallbacks = ['regional']`.
+- Document scripts need `Page.enable` first, or they vanish on reload (SPIKES 12). Use `injectScript()` in `engine-cdp.ts`.
+- Profiles: built-ins (`BUILT_IN_PROFILES`) + captured/imported ones in `chrome.storage.local['profiles']`, validated by `parseProfile` (imported JSON is untrusted). `SimulationRequest` carries only `profileId`; `resolveRequest` snapshots and re-validates the profile. Import lives on the options page because a file dialog closes the popup.
 - Built-in presets are **machine presets** (`src/shared/presets.ts`): identity + geometry (screen, viewport, DPR) + scrollbar mode. Geometry always applies, with a fit-to-window `scale`; display modes (`DisplaySettings`) are a profile layer like regional.
 - Scrollbars: overlay via `setDeviceMetricsOverride.scrollbarType`; cross-site iframes don't inherit it, so they get `setScrollbarsHidden`; classic on a macOS host = injected CSS (`src/shared/layout.ts`).
 - `isAttached()` checks *our* session via a no-op command, because `getTargets().attached` is true for DevTools/Puppeteer too.
@@ -34,5 +36,5 @@ A general-purpose Manifest V3 Chrome extension that makes one tab behave as if i
 - ✅ **M1**: OS identity, regional layer in the engine (profile-driven, no popup fields), popup, badge, iframes + workers, E2E.
 - **Scope rule:** the extension switches the environment; the developer inspects the result in DevTools. No value fields in the popup, no bug-hunting modes (Trap Mode was removed), no demo/comparison pages: `test/fixtures` exists only for E2E.
 - ✅ **M2**: machine presets with screen geometry + fit-to-window, overlay/classic scrollbars (S2; Mac-host CSS fallback unverified), display-mode layer (`setEmulatedMedia`, profile-driven).
-- ⏭ **M3**: decide the timezone/locale approach (PLAN §12), capture this machine (all layers incl. regional), import/export + profile list in the popup, popups/OAuth windows inherit the profile.
-- **M4**: Ctrl⇄Cmd mapping (`Page.addScriptToEvaluateOnNewDocument` patch bundle), font aliasing (Inter/Selawik), diagnostics side panel, Playwright export.
+- ✅ **M3**: capture this machine (popup), Manage profiles page (import file/paste, export, copy, rename, delete), captured profiles in the popup list, regional JS fallback, popups/`window.open`/OAuth windows inherit the profile.
+- ⏭ **M4**: Ctrl⇄Cmd mapping (`Page.addScriptToEvaluateOnNewDocument` patch bundle), font aliasing (Inter/Selawik), diagnostics side panel, Playwright export.

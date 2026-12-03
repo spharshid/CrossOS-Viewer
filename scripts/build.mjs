@@ -14,6 +14,8 @@ async function copyStatic() {
   await cp(path.join(root, 'public'), dist, { recursive: true });
   await cp(path.join(root, 'src/popup/popup.html'), path.join(dist, 'popup.html'));
   await cp(path.join(root, 'src/popup/popup.css'), path.join(dist, 'popup.css'));
+  await cp(path.join(root, 'src/options/options.html'), path.join(dist, 'options.html'));
+  await cp(path.join(root, 'src/options/options.css'), path.join(dist, 'options.css'));
 }
 
 const common = {
@@ -28,6 +30,7 @@ const common = {
 const builds = [
   { ...common, entryPoints: [path.join(root, 'src/background/index.ts')], outfile: path.join(dist, 'background.js'), format: 'esm' },
   { ...common, entryPoints: [path.join(root, 'src/popup/popup.ts')], outfile: path.join(dist, 'popup.js'), format: 'iife' },
+  { ...common, entryPoints: [path.join(root, 'src/options/options.ts')], outfile: path.join(dist, 'options.js'), format: 'iife' },
 ];
 
 const copyPlugin = {

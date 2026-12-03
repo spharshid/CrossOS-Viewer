@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>CrossOS Viewer · Profiles</title>
+  <link rel="stylesheet" href="popup.css" />
+  <link rel="stylesheet" href="options.css" />
+</head>
+<body class="page">
+  <header>
+    <img src="icons/icon32.png" alt="" width="24" height="24" />
+    <h1>Machine profiles</h1>
+  </header>
+  <p class="hint">Built-in machines set what the OS decides. A captured profile also carries that machine's timezone, locale, clock and display settings. To reproduce a teammate's machine, ask them to click <strong>Capture this machine</strong> in the popup and send you the exported file.</p>
+
+  <section>
+    <span class="section-title">Import a profile</span>
+    <div class="import">
+      <input type="file" id="file" accept=".json,application/json" />
+      <textarea id="paste" rows="3" placeholder="…or paste the profile JSON here" spellcheck="false"></textarea>
+      <button type="button" id="import" class="primary">Import</button>
+    </div>
+    <div id="error" class="notice notice-error" hidden></div>
+    <div id="info" class="notice" hidden></div>
+  </section>
+
+  <section>
+    <span class="section-title">Profiles</span>
+    <table id="profiles">
+      <thead><tr><th>Name</th><th>OS</th><th>Screen</th><th>Scrollbars</th><th>Timezone · locale</th><th></th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </section>
+  <script src="options.js"></script>
+</body>
+</html>
