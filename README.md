@@ -17,7 +17,7 @@ Pick a machine, for example **MacBook Pro 14″** or **Windows laptop 14″ FHD 
 | Layer | What the page sees |
 |---|---|
 | **OS identity** (macOS 15 / Windows 11) | `User-Agent` header + `navigator.userAgent`, `navigator.platform` (`MacIntel` / `Win32`), `navigator.userAgentData` incl. high-entropy hints, `Sec-CH-UA-Platform*` headers |
-| **Screen & scaling** | Viewport (`innerWidth/innerHeight`, `100vw/vh`), `screen.width/height`, `devicePixelRatio`, media queries, `srcset`. E.g. MacBook Pro 14″ = 1512×855 @2x, Windows 14″ FHD @150% = 1280×590 @1.5x. If your window is smaller, the page is zoomed out to fit but still lays out at full size. |
+| **Screen & scaling** | Viewport (`innerWidth/innerHeight`, `100vw/vh`), `screen.width/height`, `devicePixelRatio`, media queries, `srcset`. E.g. MacBook Pro 14″ = 1512 px wide @2x, Windows 14″ FHD @150% = 1280 px wide @1.5x. The page always lays out at the machine's exact **width** and is zoomed to fill your window; the **height** follows your window (the popup shows both). |
 | **Scrollbars** | Mac: overlay (0 px, the page is wider). Windows: classic (~15 px, content narrower). |
 | **System fonts** | On a Windows host, `-apple-system`, `BlinkMacSystemFont`, `SF Pro`, `Helvetica Neue` use **Inter**. On a Mac host, `Segoe UI` uses **Selawik**. Both are metric-compatible stand-ins, so text wraps and truncates close to the real machine. `font-family: system-ui` can't be aliased (the diagnostics panel flags it). |
 | **⌘ ⇄ Ctrl** | When the host OS differs, a real Ctrl press reaches the page as ⌘ (`metaKey`, `key: "Meta"`), and vice versa, with `isTrusted` intact. The browser's own shortcuts are unchanged (Ctrl+C still copies on Windows). |

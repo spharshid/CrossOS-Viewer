@@ -64,12 +64,24 @@ try {
   check(/Macintosh; Intel Mac OS X 10_15_7/.test(m.env.userAgent), 'navigator.userAgent is the macOS UA');
   check(m.env.uaDataPlatform === 'macOS', 'userAgentData.platform = macOS', m.env.uaDataPlatform);
   check(m.env.platformVersion === '15.1.0' && m.env.architecture === 'arm', 'high-entropy hints = 15.1.0 / arm', `${m.env.platformVersion}/${m.env.architecture}`);
-  check(m.env.innerWidth === 1512 && m.env.innerHeight === 855, 'viewport = 1512×855', `${m.env.innerWidth}×${m.env.innerHeight}`);
+  check(m.env.innerWidth === 1512 && m.env.innerHeight === state.fit.viewport.height, 'viewport = machine width 1512 × window-following height', `${m.env.innerWidth}×${m.env.innerHeight}`);
   check(m.env.screenWidth === 1512 && m.env.screenHeight === 982, 'screen = 1512×982', `${m.env.screenWidth}×${m.env.screenHeight}`);
   check(m.env.devicePixelRatio === 2, 'devicePixelRatio = 2', m.env.devicePixelRatio);
   check(m.env.mqMinWidth1440 === true, '@media (min-width: 1440px) matches');
   check(m.env.scrollbarWidth === 0, 'overlay scrollbars take no layout space (S2)', m.env.scrollbarWidth);
-  console.log(`  ℹ fit-to-window scale: ${state.scale}`);
+  console.log(`  ℹ fit: ${JSON.stringify(state.fit)}`);
+  // A window wider than the machine (e.g. a 1920 px monitor): the page must zoom in to fill it, still laying out at 1512.
+  const cdp = await page.createCDPSession();
+  const { windowId, bounds: original } = await cdp.send('Browser.getWindowForTarget');
+  await cdp.send('Browser.setWindowBounds', { windowId, bounds: { width: 1920, height: 900 } });
+  await new Promise((r) => setTimeout(r, 1500)); // windows.onBoundsChanged → re-fit
+  const wide = (await sw.evaluate((id) => globalThis.__crossos.getStatus(id), tabId)).state.fit;
+  const wideEnv = await page.evaluate(() => ({ w: innerWidth, h: innerHeight }));
+  check(wide.scale > 1 && wideEnv.w === 1512 && wideEnv.h === wide.viewport.height, 'wide window: zoomed in to fill it, still 1512 px wide', `${JSON.stringify(wide)} page ${wideEnv.w}×${wideEnv.h}`);
+  await page.screenshot({ path: path.join(outDir, 'wide-window-mac.png') });
+  await cdp.send('Browser.setWindowBounds', { windowId, bounds: { width: original.width, height: original.height } });
+  await new Promise((r) => setTimeout(r, 1500));
+  await cdp.detach();
   const hostIsMac = hostPlatform === 'MacIntel';
   if (!hostIsMac) {
     check(m.env.macFontAliased === true, 'Mac system font (-apple-system) resolves to the bundled Inter stand-in', m.env.macFontAliased);

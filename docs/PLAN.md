@@ -144,7 +144,7 @@ Developers don't know which values differ on the other machine, so the extension
 ### 5.3 Screen geometry (M2)
 - **FR-3.1** Emulate viewport, `screen.width/height`, DPR, so that **media queries, `srcset`, `matchMedia`, `100vw/100vh`, `innerWidth`** all agree with the target device.
   - AC: With Mac 14" on a 1280-px-wide Windows laptop, `innerWidth === 1512` and `@media (min-width: 1440px)` rules apply.
-- **FR-3.2** If the target viewport is larger than the physical window, scale it down to fit (as DevTools Device Mode does) and show the scale % in the badge tooltip.
+- **FR-3.2** (revised after first use) The page lays out at the target's exact viewport **width** and is zoomed (up or down) to fill the tab's width; the viewport **height** follows the tab, capped at the target's screen height. Fitting both sides letterboxed the page on real monitors (a 1918×735 tab showed a MacBook 14″ at 86% with an empty band). Re-fitted on window resize; popup, badge and diagnostics show width, height and zoom.
 - **FR-3.3** Presets. These are **starting values**, and M4 capture replaces them with measured numbers:
 
   | Preset | Screen (CSS px) | DPR | Viewport (approx.) |

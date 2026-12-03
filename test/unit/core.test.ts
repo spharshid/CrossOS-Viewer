@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CLASSIC_SCROLLBAR_CSS, deviceMetricsFor, fitScale, mediaFeaturesFor, styleInjectionScript } from '../../src/shared/layout';
+import { CLASSIC_SCROLLBAR_CSS, deviceMetricsFor, fitToWindow, mediaFeaturesFor, styleInjectionScript } from '../../src/shared/layout';
 import { acceptLanguageFor, canonicalLocale, isValidTimezone, toIcuLocale } from '../../src/shared/locale';
 import { BUILT_IN_PROFILES, MACHINE_PRESETS, findPreset } from '../../src/shared/presets';
 import { exportProfile, parseProfile, profileFileName } from '../../src/shared/profile';
@@ -60,16 +60,20 @@ describe('machine presets', () => {
 });
 
 describe('layout helpers', () => {
-  it('fits the viewport into the tab without enlarging', () => {
-    expect(fitScale({ width: 1512, height: 855 }, { width: 1920, height: 1000 })).toBe(1);
-    expect(fitScale({ width: 1512, height: 855 }, { width: 1280, height: 600 })).toBe(0.7); // limited by height: 600/855
-    expect(fitScale({ width: 1512, height: 855 }, null)).toBe(1);
+  it('fills the tab: exact machine width, zoomed to the tab width, height follows the window', () => {
+    // A wide, short 1918×735 window (the case that showed the page at 86% with an empty band).
+    expect(fitToWindow(mbp.geometry, { width: 1918, height: 735 })).toEqual({ scale: 1.26, viewport: { width: 1512, height: 583 } });
+    // A small window zooms out instead.
+    expect(fitToWindow(mbp.geometry, { width: 758, height: 482 })).toEqual({ scale: 0.5, viewport: { width: 1512, height: 964 } });
+    // The height never exceeds the machine's screen.
+    expect(fitToWindow(mbp.geometry, { width: 1512, height: 2000 }).viewport.height).toBe(982);
+    expect(fitToWindow(mbp.geometry, null)).toEqual({ scale: 1, viewport: { width: 1512, height: 855 } });
   });
   it('builds device metrics with screen, DPR and scrollbar type', () => {
-    expect(deviceMetricsFor(mbp.geometry, 'overlay', 0.8)).toEqual({
-      width: 1512, height: 855, deviceScaleFactor: 2, mobile: false, screenWidth: 1512, screenHeight: 982, scale: 0.8, scrollbarType: 'overlay',
+    expect(deviceMetricsFor(mbp.geometry, 'overlay', { scale: 0.8, viewport: { width: 1512, height: 700 } })).toEqual({
+      width: 1512, height: 700, deviceScaleFactor: 2, mobile: false, screenWidth: 1512, screenHeight: 982, scale: 0.8, scrollbarType: 'overlay',
     });
-    expect(deviceMetricsFor(win.geometry, 'classic', 1)).toMatchObject({ width: 1280, deviceScaleFactor: 1.5, scrollbarType: 'default' });
+    expect(deviceMetricsFor(win.geometry, 'classic', fitToWindow(win.geometry, null))).toMatchObject({ width: 1280, deviceScaleFactor: 1.5, scrollbarType: 'default' });
   });
   it('maps display settings to media features', () => {
     expect(mediaFeaturesFor(null)).toBeNull();
@@ -136,7 +140,7 @@ describe('request resolution', () => {
     expect(clockOnly.ua).not.toHaveProperty('acceptLanguage');
   });
   it('always emulates the preset geometry, with the fit scale', () => {
-    expect(overrideSetFor(resolved(), info, 'en-US', 0.6).metrics).toMatchObject({ width: 1512, scale: 0.6, scrollbarType: 'overlay' });
+    expect(overrideSetFor(resolved(), info, 'en-US', { scale: 0.6, viewport: { width: 1512, height: 900 } }).metrics).toMatchObject({ width: 1512, height: 900, scale: 0.6, scrollbarType: 'overlay' });
   });
   it('hides cross-site iframe scrollbars only for overlay presets', () => {
     expect(overrideSetFor(resolved(mbp), info, 'en-US').hideFrameScrollbars).toBe(true);
@@ -159,14 +163,13 @@ describe('request resolution', () => {
 
 describe('badge', () => {
   const state = (scale: number): TabState => ({
-    tabId: 1, request: { profileId: 'mbp-14', autoReload: true }, resolved: resolved(), appliedAt: 0, scale, errors: {}, fallbacks: [], children: { attached: {}, failures: {} },
+    tabId: 1, request: { profileId: 'mbp-14', autoReload: true }, resolved: resolved(), appliedAt: 0, fit: { scale, viewport: { width: 1512, height: 583 } }, errors: {}, fallbacks: [], children: { attached: {}, failures: {} },
   });
   it('shows the simulated machine', () => {
     const b = badgeFor(state(1));
     expect(b.text).toBe('MAC');
     expect(b.title).toContain('1512×982 · 200% scaling · overlay scrollbars');
-    expect(b.title).not.toContain('to fit');
-    expect(badgeFor(state(0.7)).title).toContain('Shown at 70% to fit this window');
+    expect(badgeFor(state(1.26)).title).toContain('Layout width 1512 px, height 583 px (follows this window), shown at 126%');
     expect(badgeFor(null).text).toBe('');
   });
 });
@@ -241,7 +244,7 @@ describe('regional fallback (Date/Intl patch)', () => {
 
 describe('M4: page scripts per host/target', () => {
   it('aliases Mac system fonts and swaps modifiers for a Mac machine on a Windows/Linux host', () => {
-    const script = overrideSetFor(resolved(mbp), info, 'en-US', 1, 'chrome-extension://x/fonts/').documentScript ?? '';
+    const script = overrideSetFor(resolved(mbp), info, 'en-US', undefined, 'chrome-extension://x/fonts/').documentScript ?? '';
     expect(script).toContain('chrome-extension://x/fonts/inter-latin-wght-normal.woff2');
     expect(script).toContain('__crossosModifiers');
   });

@@ -3,7 +3,7 @@ import { acceptLanguageFor, toIcuLocale } from '../shared/locale';
 import { collectExpression, diagnose, type PageEnvironment, reportMarkdown } from '../shared/diagnostics';
 import { fontAliasCss, needsFontAlias } from '../shared/fonts';
 import { modifierSwapScript } from '../shared/keyboard-patch';
-import { CLASSIC_SCROLLBAR_CSS, deviceMetricsFor, fitScale, mediaFeaturesFor, styleInjectionScript } from '../shared/layout';
+import { CLASSIC_SCROLLBAR_CSS, deviceMetricsFor, type Fit, fitToWindow, mediaFeaturesFor, styleInjectionScript } from '../shared/layout';
 import { resolveDisplay, resolveRegional } from '../shared/profile';
 import { regionalPatchScript } from '../shared/regional-patch';
 import type { DiagnoseResponse, HostInfo, MachineProfile, ResolvedSimulation, SimulationRequest, StatusResponse, TabState } from '../shared/types';
@@ -49,7 +49,7 @@ export function resolveRequest(request: SimulationRequest, profiles: MachineProf
 /**
  * @param fontBase URL of the extension's fonts/ folder, for the system-font stand-ins
  */
-export function overrideSetFor(resolved: ResolvedSimulation, info: BrowserInfo, hostLocale: string, scale = 1, fontBase = 'fonts/'): OverrideSet {
+export function overrideSetFor(resolved: ResolvedSimulation, info: BrowserInfo, hostLocale: string, fit?: Fit, fontBase = 'fonts/'): OverrideSet {
   const { preset, regional: r } = resolved;
   const needsLocale = Boolean(r?.locale || r?.hourCycle);
   const hostIsMac = info.host.platform === 'macOS';
@@ -65,7 +65,7 @@ export function overrideSetFor(resolved: ResolvedSimulation, info: BrowserInfo, 
     // A clock-only change keeps the host locale and just adds the @hours keyword.
     icuLocale: needsLocale ? toIcuLocale(r?.locale ?? hostLocale, r?.hourCycle) : null,
     regionalFallback: r ? regionalPatchScript(r) : null,
-    metrics: deviceMetricsFor(preset.geometry, preset.scrollbars, scale),
+    metrics: deviceMetricsFor(preset.geometry, preset.scrollbars, fit ?? fitToWindow(preset.geometry, null)),
     media: mediaFeaturesFor(resolved.display),
     // ';' matters: the scripts are (…)() expressions, and a bare newline would make one call the next.
     documentScript: pageScripts.length ? pageScripts.join(';\n') : null,
@@ -83,8 +83,8 @@ export async function applySimulation(tabId: number, request: SimulationRequest)
   if (blocked) throw new Error(blocked);
 
   const resolved = resolveRequest(request, await getAllProfiles());
-  const scale = fitScale(resolved.preset.geometry.viewport, tabSize(tab));
-  const set = overrideSetFor(resolved, await getBrowserInfo(), (await getHostInfo()).locale, scale, chrome.runtime.getURL('fonts/'));
+  const fit = fitToWindow(resolved.preset.geometry, tabSize(tab));
+  const set = overrideSetFor(resolved, await getBrowserInfo(), (await getHostInfo()).locale, fit, chrome.runtime.getURL('fonts/'));
 
   // Re-applying starts from a clean session so no stale override survives.
   if (await isAttached(tabId)) await detach(tabId);
@@ -99,7 +99,7 @@ export async function applySimulation(tabId: number, request: SimulationRequest)
 
   const { errors, fallbacks } = await applyOverrides({ tabId }, set);
   const state: TabState = {
-    tabId, request, resolved, appliedAt: Date.now(), scale, errors, fallbacks,
+    tabId, request, resolved, appliedAt: Date.now(), fit, errors, fallbacks,
     children: { attached: {}, failures: {} },
   };
   await setTabState(state); // before auto-attach: child events read this state
@@ -133,7 +133,7 @@ export async function onChildAttached(source: Target, params: { sessionId: strin
     if (tabId === undefined) return;
     const state = await getTabState(tabId);
     if (!state) return;
-    const set = overrideSetFor(state.resolved, await getBrowserInfo(), (await getHostInfo()).locale, state.scale, chrome.runtime.getURL('fonts/'));
+    const set = overrideSetFor(state.resolved, await getBrowserInfo(), (await getHostInfo()).locale, state.fit, chrome.runtime.getURL('fonts/'));
     const { errors: errs } = await applyOverrides(child, set, type);
     if (type === 'worker' || type === 'shared_worker') {
       // Workers ignore the `platform` field of the UA override (verified in Chrome 153), so patch
@@ -160,18 +160,18 @@ export async function onChildAttached(source: Target, params: { sessionId: strin
   }
 }
 
-/** The browser window was resized: re-fit the emulated viewport of every simulated tab in it (FR-3.2). */
+/** The browser window was resized: re-fit the emulated page of every simulated tab in it (FR-3.2). */
 export async function onWindowResized(windowId: number): Promise<void> {
   for (const tab of await chrome.tabs.query({ windowId })) {
     if (tab.id === undefined) continue;
     const state = await getTabState(tab.id);
     if (!state) continue;
     const { preset } = state.resolved;
-    const scale = fitScale(preset.geometry.viewport, tabSize(tab));
-    if (scale === state.scale) continue;
+    const fit = fitToWindow(preset.geometry, tabSize(tab));
+    if (fit.scale === state.fit.scale && fit.viewport.height === state.fit.viewport.height) continue;
     try {
-      await send({ tabId: tab.id }, 'Emulation.setDeviceMetricsOverride', deviceMetricsFor(preset.geometry, preset.scrollbars, scale));
-      state.scale = scale;
+      await send({ tabId: tab.id }, 'Emulation.setDeviceMetricsOverride', deviceMetricsFor(preset.geometry, preset.scrollbars, fit));
+      state.fit = fit;
       await setTabState(state);
       await updateBadge(tab.id, state);
     } catch {
@@ -230,7 +230,7 @@ export async function diagnoseTab(tabId: number): Promise<DiagnoseResponse> {
     const res = await send<{ result?: { value?: PageEnvironment }; exceptionDetails?: unknown }>({ tabId }, 'Runtime.evaluate', { expression: collectExpression(), returnByValue: true });
     const env = res.result?.value;
     if (res.exceptionDetails || !env) return { ok: false, error: 'Could not read the page. Wait for it to finish loading and refresh.' };
-    const rows = diagnose(env, state.resolved);
+    const rows = diagnose(env, state.resolved, state.fit.viewport);
     const chromeVersion = (await getBrowserInfo()).fullVersion;
     return { ok: true, rows, profileName: state.resolved.preset.name, url: env.url, fallbacks: state.fallbacks, markdown: reportMarkdown(rows, state.resolved.preset.name, env.url, chromeVersion) };
   } catch (e) {

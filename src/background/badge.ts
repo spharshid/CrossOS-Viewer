@@ -7,7 +7,7 @@ export function badgeFor(state: TabState | null): { text: string; color: string;
   const { preset, regional, display } = state.resolved;
   const { screen, dpr } = preset.geometry;
   const lines = ['CrossOS Viewer: on', preset.name, `Screen: ${screen.width}×${screen.height} · ${Math.round(dpr * 100)}% scaling · ${preset.scrollbars} scrollbars`];
-  if (state.scale < 1) lines.push(`Shown at ${Math.round(state.scale * 100)}% to fit this window`);
+  lines.push(`Layout width ${state.fit.viewport.width} px, height ${state.fit.viewport.height} px (follows this window), shown at ${Math.round(state.fit.scale * 100)}%`);
   if (regional?.timezone) lines.push(`Timezone: ${regional.timezone}`);
   if (regional?.locale) lines.push(`Locale: ${regional.locale}`);
   if (regional?.hourCycle) lines.push(`Clock: ${regional.hourCycle === 'h12' ? '12-hour' : '24-hour'}`);

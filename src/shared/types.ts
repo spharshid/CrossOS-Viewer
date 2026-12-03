@@ -92,8 +92,8 @@ export interface TabState {
   request: SimulationRequest;
   resolved: ResolvedSimulation;
   appliedAt: number;
-  /** Zoom used to fit the emulated viewport into the real tab (1 = 100%). */
-  scale: number;
+  /** How the emulated page fills the real tab: zoom and the emulated viewport (machine width, window height). */
+  fit: { scale: number; viewport: Size };
   /** Errors per layer on the main page target, e.g. { identity: "..." }. Empty = all good. */
   errors: Record<string, string>;
   /** Layers applied through a lower-fidelity fallback, e.g. ["regional"] (JavaScript Date/Intl patch). */

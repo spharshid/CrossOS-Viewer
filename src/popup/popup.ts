@@ -59,8 +59,11 @@ function renderState(state: TabState | null) {
     pill.className = `pill pill-${preset.os}`;
   }
   const scale = $('scale');
-  scale.textContent = state && state.scale < 1
-    ? `Shown at ${Math.round(state.scale * 100)}% to fit this window. The page still lays out at the machine's full size.`
+  const fit = state?.fit;
+  const machineHeight = state?.resolved.preset.geometry.viewport.height;
+  scale.textContent = fit
+    ? `Page width is the machine's ${fit.viewport.width} px, zoomed to ${Math.round(fit.scale * 100)}% to fill this window. ` +
+      `Height follows your window (${fit.viewport.height} px; on the real machine ~${machineHeight} px).`
     : '';
   show(scale, Boolean(scale.textContent));
   const fallback = $('fallback');
@@ -105,6 +108,12 @@ async function init() {
     tabId = tab.id;
   }
   status = await send<StatusResponse>({ type: 'getStatus', tabId });
+  if (!Array.isArray(status?.profiles)) {
+    // The popup is reloaded on every open, the service worker is not: after an update, an old background
+    // still answers with an older message format until the extension is reloaded.
+    $<HTMLButtonElement>('apply').disabled = true;
+    return showError('CrossOS Viewer was updated but Chrome is still running the old version in the background. Open chrome://extensions and click the reload ↻ icon on CrossOS Viewer.');
+  }
   renderProfiles(status.profiles);
 
   $('host').textContent = `This machine: ${status.host.uaPlatform || status.host.platform} · Chrome ${status.host.chromeMajor}`;

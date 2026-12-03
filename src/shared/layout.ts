@@ -1,21 +1,34 @@
 // Screen geometry, scrollbar and display-mode helpers. Pure functions (unit-tested).
 import type { DisplaySettings, Geometry, ScrollbarMode, Size } from './types';
 
+/** How the emulated page is shown in the real tab. */
+export interface Fit {
+  /** Zoom from emulated CSS px to the real tab (can be above 1). */
+  scale: number;
+  /** Emulated viewport: the machine's exact width; the height follows the real window. */
+  viewport: Size;
+}
+
 /**
- * Zoom that fits the emulated viewport into the real tab, like DevTools Device Mode (FR-3.2).
- * Never enlarges; rounded down to whole percent so the page never overflows the tab.
+ * Fills the real tab with the emulated page (FR-3.2). The width is the machine's exact viewport width,
+ * because width drives layout (breakpoints, wrapping, columns); the page is zoomed to fill the tab's
+ * width and the height follows the window, capped at the machine's screen height. Fitting both sides
+ * instead would letterbox the page on any window with a different aspect ratio.
  */
-export function fitScale(viewport: Size, available: Size | null | undefined): number {
-  if (!available?.width || !available.height) return 1;
-  const s = Math.min(1, available.width / viewport.width, available.height / viewport.height);
-  return Math.floor(s * 100) / 100;
+export function fitToWindow(g: Geometry, available: Size | null | undefined): Fit {
+  if (!available?.width || !available.height) return { scale: 1, viewport: g.viewport };
+  // Rounded down to whole percent so the page never overflows the tab horizontally.
+  const scale = Math.max(0.1, Math.floor((available.width / g.viewport.width) * 100) / 100);
+  const height = Math.min(g.screen.height, Math.floor(available.height / scale));
+  return { scale, viewport: { width: g.viewport.width, height } };
 }
 
 /** Parameters for Emulation.setDeviceMetricsOverride. */
-export function deviceMetricsFor(g: Geometry, scrollbars: ScrollbarMode, scale: number) {
+export function deviceMetricsFor(g: Geometry, scrollbars: ScrollbarMode, fit: Fit) {
+  const scale = fit.scale;
   return {
-    width: g.viewport.width,
-    height: g.viewport.height,
+    width: fit.viewport.width,
+    height: fit.viewport.height,
     deviceScaleFactor: g.dpr,
     mobile: false,
     screenWidth: g.screen.width,

@@ -1,6 +1,6 @@
 // Environment report (FR-9.1): what the page actually sees vs what the active profile should produce.
 // collectPageEnvironment is serialised and evaluated in the page, so it must stay self-contained.
-import type { ResolvedSimulation } from './types';
+import type { ResolvedSimulation, Size } from './types';
 
 export interface PageEnvironment {
   url: string;
@@ -61,7 +61,8 @@ export interface ReportRow {
 
 const MAC_FONT_NAMES = /-apple-system|BlinkMacSystemFont|SF Pro/i;
 
-export function diagnose(env: PageEnvironment, resolved: ResolvedSimulation): ReportRow[] {
+/** @param viewport the emulated viewport actually set (machine width; height follows the window) */
+export function diagnose(env: PageEnvironment, resolved: ResolvedSimulation, viewport: Size = resolved.preset.geometry.viewport): ReportRow[] {
   const { preset, regional: r, display: d } = resolved;
   const g = preset.geometry;
   const rows: ReportRow[] = [];
@@ -69,7 +70,7 @@ export function diagnose(env: PageEnvironment, resolved: ResolvedSimulation): Re
 
   row('navigator.platform', preset.os === 'mac' ? 'MacIntel' : 'Win32', env.platform);
   row('userAgentData.platform', preset.os === 'mac' ? 'macOS' : 'Windows', env.uaDataPlatform ?? '(none)');
-  row('Viewport (innerWidth×innerHeight)', `${g.viewport.width}×${g.viewport.height}`, env.viewport);
+  row('Viewport (innerWidth×innerHeight)', `${viewport.width}×${viewport.height}`, env.viewport);
   row('Screen', `${g.screen.width}×${g.screen.height}`, env.screen);
   row('devicePixelRatio', String(g.dpr), String(env.dpr));
   row('Scrollbars', preset.scrollbars === 'overlay' ? 'overlay (0 px)' : 'classic (takes space)', env.scrollbarWidth > 0 ? `classic (${env.scrollbarWidth} px)` : 'overlay (0 px)',
