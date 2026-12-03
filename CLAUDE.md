@@ -12,14 +12,16 @@ A general-purpose Manifest V3 Chrome extension that makes one tab behave as if i
 - Re-apply = detach + attach, so no stale override survives.
 - Child targets (cross-site iframes, workers) use flat auto-attach (`Target.setAutoAttach {flatten, waitForDebuggerOnStart}`, Chrome 125+). Auto-attach is **not recursive**, so it is re-enabled on each iframe child. Children always get `Runtime.runIfWaitingForDebugger` in a `finally`.
 - Workers ignore the UA override's `platform` → patched with `Runtime.evaluate` while paused (verified, SPIKES S3).
-- Locale → ICU format (`en_GB`). Clock = ICU keyword `@hours=h12|h23` (verified, S1). `acceptLanguage` is a plain list (`en-GB,en`); Chrome adds the q-values.
+- Locale → ICU format (`en_GB`). Clock = ICU keyword `@hours=h12|h23` (verified, S1). `acceptLanguage` is a plain list (`en-GB,en`); Chrome adds the q-values. **Chrome 158 rejects `setTimezoneOverride`/`setLocaleOverride` from extensions** (SPIKES 8): the layer reports an error; decision pending (PLAN §12).
+- Built-in presets are **machine presets** (`src/shared/presets.ts`): identity + geometry (screen, viewport, DPR) + scrollbar mode. Geometry always applies, with a fit-to-window `scale`; display modes (`DisplaySettings`) are a profile layer like regional.
+- Scrollbars: overlay via `setDeviceMetricsOverride.scrollbarType`; cross-site iframes don't inherit it, so they get `setScrollbarsHidden`; classic on a macOS host = injected CSS (`src/shared/layout.ts`).
 - `isAttached()` checks *our* session via a no-op command, because `getTargets().attached` is true for DevTools/Puppeteer too.
 - State: `chrome.storage.session` (per tab) + in-memory cache. Service-worker listeners are registered synchronously at top level.
 - Build: esbuild (`scripts/build.mjs`), TypeScript strict, no UI framework. `minimum_chrome_version` 125.
 
 ## Commands
 - `npm run build` / `npm run dev` (watch) → `dist/` (Load unpacked)
-- `npm test` (Vitest, `test/unit`), `npm run typecheck`
+- `npm test` (Vitest, `test/unit`), `npm run typecheck`. On Windows, run from `D:\…` with an uppercase drive letter: from `d:\…` Vitest loads twice and every suite fails with "Cannot read properties of undefined (reading 'config')".
 - `npm run test:e2e`: real Chrome + extension (needs Chrome for Testing; branded Chrome 137+ ignores `--load-extension`). Must stay green.
 
 ## Conventions
@@ -31,6 +33,6 @@ A general-purpose Manifest V3 Chrome extension that makes one tab behave as if i
 ## Roadmap status
 - ✅ **M1**: OS identity, regional layer in the engine (profile-driven, no popup fields), popup, badge, iframes + workers, E2E.
 - **Scope rule:** the extension switches the environment; the developer inspects the result in DevTools. No value fields in the popup, no bug-hunting modes (Trap Mode was removed), no demo/comparison pages: `test/fixtures` exists only for E2E.
-- ⏭ **M2**: screen geometry (`Emulation.setDeviceMetricsOverride`, presets PLAN §5.3), scrollbars (spike S2), display modes (`setEmulatedMedia`).
-- **M3**: capture this machine (all layers incl. regional), import/export + profile list in the popup, popups/OAuth windows inherit the profile.
+- ✅ **M2**: machine presets with screen geometry + fit-to-window, overlay/classic scrollbars (S2; Mac-host CSS fallback unverified), display-mode layer (`setEmulatedMedia`, profile-driven).
+- ⏭ **M3**: decide the timezone/locale approach (PLAN §12), capture this machine (all layers incl. regional), import/export + profile list in the popup, popups/OAuth windows inherit the profile.
 - **M4**: Ctrl⇄Cmd mapping (`Page.addScriptToEvaluateOnNewDocument` patch bundle), font aliasing (Inter/Selawik), diagnostics side panel, Playwright export.

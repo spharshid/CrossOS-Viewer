@@ -23,6 +23,8 @@
 <table id="table"><thead><tr><th>Field</th><th>Main page</th><th>Cross-site iframe</th><th>Worker</th></tr></thead><tbody></tbody></table>
 <h3>Cross-site iframe</h3>
 <iframe id="frame"></iframe>
+<!-- Makes the page overflow so the probe can measure the scrollbar width. -->
+<div style="height: 150vh"></div>
 <script>
   const port = Number(location.port || 80);
   const frameOrigin = `http://127.0.0.1:${port + 1}`;

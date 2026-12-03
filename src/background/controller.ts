@@ -1,7 +1,8 @@
 // Orchestrates applying / stopping a simulation on a tab.
 import { acceptLanguageFor, canonicalLocale, isValidTimezone, toIcuLocale } from '../shared/locale';
-import { IDENTITY_PRESETS, findPreset } from '../shared/presets';
-import type { HostInfo, RegionalSettings, ResolvedSimulation, SimulationRequest, StatusResponse, TabState } from '../shared/types';
+import { CLASSIC_SCROLLBAR_CSS, deviceMetricsFor, fitScale, mediaFeaturesFor, styleInjectionScript } from '../shared/layout';
+import { MACHINE_PRESETS, findPreset } from '../shared/presets';
+import type { DisplaySettings, HostInfo, RegionalSettings, ResolvedSimulation, SimulationRequest, StatusResponse, TabState } from '../shared/types';
 import { updateBadge } from './badge';
 import { type OverrideSet, applyOverrides, attach, detach, enableAutoAttach, isAttached, send, type Target } from './engine-cdp';
 import { clearLastStop, getLastStop, getTabState, recordStop, removeTabState, setTabState } from './state';
@@ -32,9 +33,9 @@ export function cannotAttachReason(url: string | undefined): string | undefined 
 }
 
 export function resolveRequest(request: SimulationRequest): ResolvedSimulation {
-  const identity = findPreset(request.identityPresetId);
-  if (!identity) throw new Error('Pick an operating system (macOS or Windows), or use Stop.');
-  return { identity, regional: resolveRegional(request.regional) };
+  const preset = findPreset(request.presetId);
+  if (!preset) throw new Error('Pick a machine (macOS or Windows), or use Stop.');
+  return { preset, regional: resolveRegional(request.regional), display: resolveDisplay(request.display) };
 }
 
 /** Validates and canonicalises a profile's regional layer; null when it changes nothing. */
@@ -54,15 +55,37 @@ export function resolveRegional(r: RegionalSettings | null | undefined): Regiona
   return timezone || locale || hourCycle ? { timezone, locale, hourCycle } : null;
 }
 
-export function overrideSetFor(resolved: ResolvedSimulation, info: BrowserInfo, hostLocale: string): OverrideSet {
-  const r = resolved.regional;
+/** Keeps only valid display values from a profile; null when it changes nothing. */
+export function resolveDisplay(d: DisplaySettings | null | undefined): DisplaySettings | null {
+  if (!d) return null;
+  const pick = <T extends string>(v: unknown, allowed: readonly T[]): T | null => (allowed.includes(v as T) ? (v as T) : null);
+  const display: DisplaySettings = {
+    colorScheme: pick(d.colorScheme, ['light', 'dark'] as const),
+    reducedMotion: pick(d.reducedMotion, ['reduce', 'no-preference'] as const),
+    forcedColors: pick(d.forcedColors, ['active', 'none'] as const),
+  };
+  return display.colorScheme || display.reducedMotion || display.forcedColors ? display : null;
+}
+
+export function overrideSetFor(resolved: ResolvedSimulation, info: BrowserInfo, hostLocale: string, scale = 1): OverrideSet {
+  const { preset, regional: r } = resolved;
   const needsLocale = Boolean(r?.locale || r?.hourCycle);
+  // CDP can force overlay scrollbars but not classic ones; a macOS host needs the CSS fallback.
+  const needsClassicCss = preset.scrollbars === 'classic' && info.host.platform === 'macOS';
   return {
-    ua: buildOverride(info, resolved.identity, r?.locale ? acceptLanguageFor(r.locale) : undefined),
+    ua: buildOverride(info, preset, r?.locale ? acceptLanguageFor(r.locale) : undefined),
     timezone: r?.timezone ?? null,
     // A clock-only change keeps the host locale and just adds the @hours keyword.
     icuLocale: needsLocale ? toIcuLocale(r?.locale ?? hostLocale, r?.hourCycle) : null,
+    metrics: deviceMetricsFor(preset.geometry, preset.scrollbars, scale),
+    media: mediaFeaturesFor(resolved.display),
+    documentScript: needsClassicCss ? styleInjectionScript(CLASSIC_SCROLLBAR_CSS) : null,
+    hideFrameScrollbars: preset.scrollbars === 'overlay',
   };
+}
+
+function tabSize(tab: chrome.tabs.Tab) {
+  return tab.width && tab.height ? { width: tab.width, height: tab.height } : null;
 }
 
 export async function applySimulation(tabId: number, request: SimulationRequest): Promise<TabState> {
@@ -71,7 +94,8 @@ export async function applySimulation(tabId: number, request: SimulationRequest)
   if (blocked) throw new Error(blocked);
 
   const resolved = resolveRequest(request);
-  const set = overrideSetFor(resolved, await getBrowserInfo(), (await getHostInfo()).locale);
+  const scale = fitScale(resolved.preset.geometry.viewport, tabSize(tab));
+  const set = overrideSetFor(resolved, await getBrowserInfo(), (await getHostInfo()).locale, scale);
 
   // Re-applying starts from a clean session so no stale override survives.
   if (await isAttached(tabId)) await detach(tabId);
@@ -86,7 +110,7 @@ export async function applySimulation(tabId: number, request: SimulationRequest)
 
   const errors = await applyOverrides({ tabId }, set);
   const state: TabState = {
-    tabId, request, resolved, appliedAt: Date.now(), errors,
+    tabId, request, resolved, appliedAt: Date.now(), scale, errors,
     children: { attached: {}, failures: {} },
   };
   await setTabState(state); // before auto-attach: child events read this state
@@ -120,13 +144,13 @@ export async function onChildAttached(source: Target, params: { sessionId: strin
     if (tabId === undefined) return;
     const state = await getTabState(tabId);
     if (!state) return;
-    const set = overrideSetFor(state.resolved, await getBrowserInfo(), (await getHostInfo()).locale);
+    const set = overrideSetFor(state.resolved, await getBrowserInfo(), (await getHostInfo()).locale, state.scale);
     const errs = await applyOverrides(child, set, type);
     if (type === 'worker' || type === 'shared_worker') {
       // Workers ignore the `platform` field of the UA override (verified in Chrome 153), so patch
       // WorkerNavigator.platform while the worker is still paused, before its script runs.
       try {
-        await send(child, 'Runtime.evaluate', { expression: workerPlatformPatch(navigatorPlatformFor(state.resolved.identity.os)) });
+        await send(child, 'Runtime.evaluate', { expression: workerPlatformPatch(navigatorPlatformFor(state.resolved.preset.os)) });
       } catch (e) {
         errs.workerPlatform = e instanceof Error ? e.message : String(e);
       }
@@ -143,6 +167,26 @@ export async function onChildAttached(source: Target, params: { sessionId: strin
   } finally {
     if (params.waitingForDebugger) {
       try { await send(child, 'Runtime.runIfWaitingForDebugger'); } catch { /* target gone */ }
+    }
+  }
+}
+
+/** The browser window was resized: re-fit the emulated viewport of every simulated tab in it (FR-3.2). */
+export async function onWindowResized(windowId: number): Promise<void> {
+  for (const tab of await chrome.tabs.query({ windowId })) {
+    if (tab.id === undefined) continue;
+    const state = await getTabState(tab.id);
+    if (!state) continue;
+    const { preset } = state.resolved;
+    const scale = fitScale(preset.geometry.viewport, tabSize(tab));
+    if (scale === state.scale) continue;
+    try {
+      await send({ tabId: tab.id }, 'Emulation.setDeviceMetricsOverride', deviceMetricsFor(preset.geometry, preset.scrollbars, scale));
+      state.scale = scale;
+      await setTabState(state);
+      await updateBadge(tab.id, state);
+    } catch {
+      // Debugger detached in the meantime.
     }
   }
 }
@@ -167,7 +211,7 @@ export async function getStatus(tabId: number): Promise<StatusResponse> {
   return {
     state,
     host,
-    presets: IDENTITY_PRESETS,
+    presets: MACHINE_PRESETS,
     lastStop: await getLastStop(tabId),
     canAttach: !reason,
     ...(reason ? { cannotAttachReason: reason } : {}),

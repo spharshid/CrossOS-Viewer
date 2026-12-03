@@ -8,21 +8,23 @@ Use it to:
 
 There is nothing to configure: pick a profile, apply, then use the app and DevTools as usual (Console, Network, Elements) to see what changes.
 
-Coming next: screen size and density (why a 14" Windows laptop feels cramped next to a 14" MacBook), scrollbars and display modes (M2), then **Capture this machine + import** (M3): a teammate captures their Mac once, including its timezone and locale, and anyone can apply that exact machine. Later: keyboard modifiers and fonts. See the roadmap.
+Coming next: **Capture this machine + import** (M3): a teammate captures their Mac once and anyone can apply that exact machine. Later: keyboard modifiers and fonts. See the roadmap.
 
-> **Status: Milestone 1 (v0.1).** OS identity. The timezone/locale/clock layer is built into the engine and will be set by captured profiles in M3. See [docs/PLAN.md](docs/PLAN.md) for the roadmap.
+> **Status: Milestone 2 (v0.2).** Machine presets: OS identity, screen size and display scaling, scrollbars. See [docs/PLAN.md](docs/PLAN.md) for the roadmap.
 
-## What it does (v0.1)
+## What it does (v0.2)
 
-Per tab, with one click:
+Pick a machine, for example **MacBook Pro 14″** or **Windows laptop 14″ FHD · 150%**, and the tab behaves like it:
 
 | Layer | What the page sees |
 |---|---|
-| **OS identity** (macOS 14/15 Apple Silicon or Intel, Windows 10/11) | `User-Agent` header + `navigator.userAgent`, `navigator.platform` (`MacIntel` / `Win32`), `navigator.userAgentData` incl. high-entropy hints, `Sec-CH-UA-Platform*` headers |
+| **OS identity** (macOS 15 / Windows 11) | `User-Agent` header + `navigator.userAgent`, `navigator.platform` (`MacIntel` / `Win32`), `navigator.userAgentData` incl. high-entropy hints, `Sec-CH-UA-Platform*` headers |
+| **Screen & scaling** | Viewport (`innerWidth/innerHeight`, `100vw/vh`), `screen.width/height`, `devicePixelRatio`, media queries, `srcset`. E.g. MacBook Pro 14″ = 1512×855 @2x, Windows 14″ FHD @150% = 1280×590 @1.5x. If your window is smaller, the page is zoomed out to fit but still lays out at full size (the badge tooltip shows the %). |
+| **Scrollbars** | Mac: overlay (0 px, the page is wider). Windows: classic (~15 px, content narrower). |
 
 It applies to the page, cross-site iframes and Web Workers, from the very first script on the page.
 
-Built-in presets keep your own timezone, locale and clock, because those depend on the machine, not on the OS. A captured profile (M3) carries the other machine's values.
+Built-in presets keep your own timezone, locale, clock, dark mode, reduced motion and contrast settings, because those depend on the machine, not on the OS. A captured profile (M3) will carry the other machine's values. Note: Chrome 158+ no longer lets extensions change the timezone or `Intl` locale (only `navigator.language` and `Accept-Language`); see [docs/SPIKES.md](docs/SPIKES.md).
 
 **Not simulated:** Safari/WebKit engine behaviour (use Playwright WebKit), native rendering (font smoothing, native date pickers and dropdowns).
 
@@ -47,7 +49,7 @@ After `npm run dev` rebuilds, click the reload ↻ icon on the extension card (n
 ## Use
 
 1. Open your app tab, click the CrossOS Viewer icon.
-2. Pick an **Operating system** (macOS or Windows preset).
+2. Pick a **Machine** (macOS or Windows laptop).
 3. **Apply to this tab**. The tab reloads with the simulated environment and the badge shows `MAC` or `WIN`.
 4. **Stop** restores your real environment.
 
@@ -56,7 +58,7 @@ While active, Chrome shows a *"CrossOS Viewer started debugging this browser"* b
 Each tab is independent, so you can put a macOS tab and a Windows tab side by side.
 
 To check what the page sees, open DevTools on the tab, for example:
-- Console: `navigator.platform`, `navigator.userAgent`, `navigator.userAgentData.platform`
+- Console: `navigator.platform`, `navigator.userAgent`, `navigator.userAgentData.platform`, `innerWidth`, `devicePixelRatio`
 - Network: the `User-Agent` and `Sec-CH-UA-Platform` request headers
 
 ## Tests
@@ -79,7 +81,7 @@ Screenshots and the probe JSON go to `test/e2e/output/`.
 ```
 src/background/   service worker: controller, CDP engine, UA builder, state, badge
 src/popup/        popup UI
-src/shared/       types, OS presets, locale helpers (pure, unit-tested)
+src/shared/       types, machine presets, locale + layout helpers (pure, unit-tested)
 public/           manifest.json, icons
 test/unit/        Vitest
 test/e2e/         Puppeteer end-to-end run

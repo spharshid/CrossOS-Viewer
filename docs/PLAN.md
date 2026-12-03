@@ -169,7 +169,7 @@ Timezone, locale and clock are per-machine user settings, not OS behaviour, so b
   - AC: On an overflowing page, `document.documentElement.clientWidth` = viewport width (overlay) or viewport − captured classic width.
 
 ### 5.6 Display modes (M2)
-- **FR-6.1** `forced-colors: active` (Windows profiles), `prefers-color-scheme`, `prefers-reduced-motion`.
+- **FR-6.1** `forced-colors`, `prefers-color-scheme`, `prefers-reduced-motion` via `Emulation.setEmulatedMedia`. These are per-machine user settings (Windows only uses forced colours when the user turns on a high-contrast theme), so per §5.0 they are a **profile layer** set by captured profiles (M3), not by built-in presets. Engine shipped in M2.
 
 ### 5.7 Modifier-key mapping (M3)
 - **FR-7.1** Option (default on when host OS ≠ target OS):
@@ -383,7 +383,7 @@ These don't need the extension and prevent the §1 class directly:
 | # | Question | Pass | Fallback |
 |---|---|---|---|
 | S1 | Does `setLocaleOverride("en_US@hours=h23")` (or similar ICU keyword) change `resolvedOptions().hourCycle`? | hourCycle changes | Hide the clock field from captured profiles. |
-| S2 | Do `scrollbarType: "overlay"` / `setScrollbarsHidden` work from `chrome.debugger` on Windows and Mac hosts? | `clientWidth` matches expectation | Injected CSS (FR-5.2) |
+| S2 | Do `scrollbarType: "overlay"` / `setScrollbarsHidden` work from `chrome.debugger` on Windows and Mac hosts? | `clientWidth` matches expectation | Injected CSS (FR-5.2). Windows host passed (SPIKES S2); Mac host pending. |
 | S3 | Which overrides (UA, timezone, locale) take effect in dedicated/shared workers via auto-attach? | Worker reports spoofed values | Document per-override support. Diagnostics shows ⚠️ for workers. |
 | S4 | Does an `@font-face` named `BlinkMacSystemFont` / `-apple-system` shadow the system font on a Mac host? | Computed font = alias | Windows-host-only aliasing for those keywords |
 
@@ -405,7 +405,8 @@ These don't need the extension and prevent the §1 class directly:
 | Experimental CDP methods change | Feature detection, per-layer ⚠️, CI on Chrome Beta, fallbacks listed in §10 |
 | Debugger infobar is annoying | Per-tab only. Optional no-debugger mode later. |
 | Team treats Safari bugs as "Mac" bugs | §2 triage, the diagnostics header states "Chromium engine. Safari not simulated", Playwright WebKit |
-| Preset numbers inaccurate | M4 capture from real team laptops is the source of truth |
+| Preset numbers inaccurate | M3 capture from real team laptops is the source of truth |
+| **Chrome 158+ rejects timezone/locale overrides from extensions** (SPIKES finding 8) | Decide before M3: (a) JS-level `Date`/`Intl` patch via `Page.addScriptToEvaluateOnNewDocument` + worker `Runtime.evaluate` (lower fidelity, real effort), (b) keep CDP and show the warning, pointing to DevTools → Sensors for that one layer, or (c) both. |
 | Over-reliance on the tool | §8 guardrails make the code independent of the environment in the first place |
 
 ---

@@ -2,7 +2,7 @@ import type { ApplyResponse, Message, SimulationRequest, StatusResponse, TabStat
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const PREFS_KEY = 'prefs';
-const DEFAULT_REQUEST: SimulationRequest = { identityPresetId: 'mac-15-arm', autoReload: true };
+const DEFAULT_REQUEST: SimulationRequest = { presetId: 'mbp-14', autoReload: true };
 
 let tabId = -1;
 let status: StatusResponse;
@@ -15,15 +15,15 @@ function show(el: HTMLElement, visible: boolean) { el.hidden = !visible; }
 
 function readForm(): SimulationRequest {
   return {
-    identityPresetId: $<HTMLSelectElement>('identity').value,
+    presetId: $<HTMLSelectElement>('machine').value,
     autoReload: $<HTMLInputElement>('reload').checked,
   };
 }
 
 function fillForm(req: SimulationRequest) {
-  const select = $<HTMLSelectElement>('identity');
-  select.value = req.identityPresetId;
-  if (!select.value) select.value = DEFAULT_REQUEST.identityPresetId; // saved preset no longer exists
+  const select = $<HTMLSelectElement>('machine');
+  select.value = req.presetId;
+  if (!select.value) select.value = DEFAULT_REQUEST.presetId; // saved preset no longer exists
   $<HTMLInputElement>('reload').checked = req.autoReload;
 }
 
@@ -33,10 +33,15 @@ function renderState(state: TabState | null) {
     pill.textContent = 'Off';
     pill.className = 'pill pill-off';
   } else {
-    const { identity } = state.resolved;
-    pill.textContent = identity.os === 'mac' ? 'macOS' : 'Windows';
-    pill.className = `pill pill-${identity.os}`;
+    const { preset } = state.resolved;
+    pill.textContent = preset.os === 'mac' ? 'macOS' : 'Windows';
+    pill.className = `pill pill-${preset.os}`;
   }
+  const scale = $('scale');
+  scale.textContent = state && state.scale < 1
+    ? `Shown at ${Math.round(state.scale * 100)}% to fit this window. The page still lays out at the machine's full size.`
+    : '';
+  show(scale, Boolean(scale.textContent));
   $<HTMLButtonElement>('stop').disabled = !state;
   $<HTMLButtonElement>('apply').textContent = state ? 'Re-apply to this tab' : 'Apply to this tab';
 
@@ -72,8 +77,8 @@ async function init() {
   }
   status = await send<StatusResponse>({ type: 'getStatus', tabId });
 
-  // Identity options
-  const select = $<HTMLSelectElement>('identity');
+  // Machine options
+  const select = $<HTMLSelectElement>('machine');
   select.innerHTML = '';
   for (const [os, label] of [['mac', 'macOS'], ['windows', 'Windows']] as const) {
     const group = document.createElement('optgroup');
@@ -85,7 +90,7 @@ async function init() {
   $('host').textContent = `This machine: ${status.host.uaPlatform || status.host.platform} · Chrome ${status.host.chromeMajor}`;
 
   const prefs = (await chrome.storage.local.get(PREFS_KEY))[PREFS_KEY] as SimulationRequest | undefined;
-  fillForm(status.state?.request ?? (prefs?.identityPresetId ? prefs : DEFAULT_REQUEST));
+  fillForm(status.state?.request ?? (prefs?.presetId ? prefs : DEFAULT_REQUEST));
   renderState(status.state);
 
   if (!status.canAttach) {

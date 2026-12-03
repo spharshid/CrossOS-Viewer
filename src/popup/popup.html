@@ -17,9 +17,10 @@
 
   <form id="form">
     <section>
-      <label class="section-title" for="identity">Operating system</label>
-      <select id="identity"></select>
-      <p class="hint">Changes the OS that the page and API requests see: the User-Agent, <code>navigator.platform</code> and the platform client hints.</p>
+      <label class="section-title" for="machine">Machine</label>
+      <select id="machine"></select>
+      <p class="hint">The tab behaves like this machine: its OS (User-Agent, <code>navigator.platform</code>, client hints), screen size, display scaling and scrollbars.</p>
+      <p id="scale" class="hint" hidden></p>
     </section>
 
     <section class="row">

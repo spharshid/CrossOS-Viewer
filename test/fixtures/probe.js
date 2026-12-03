@@ -9,7 +9,22 @@ self.collectEnvironment = async function collectEnvironment() {
       highEntropy = await nav.userAgentData.getHighEntropyValues(['platformVersion', 'architecture', 'bitness']);
     } catch (e) { highEntropy = { error: String(e) }; }
   }
+  // Screen, scrollbars and media queries only exist in documents (not in workers).
+  const doc = typeof window === 'undefined' ? {} : {
+    innerWidth: window.innerWidth,
+    innerHeight: window.innerHeight,
+    screenWidth: screen.width,
+    screenHeight: screen.height,
+    devicePixelRatio: window.devicePixelRatio,
+    // Layout space taken by the vertical scrollbar (0 = overlay); the page must overflow.
+    scrollbarWidth: window.innerWidth - document.documentElement.clientWidth,
+    mqMinWidth1440: matchMedia('(min-width: 1440px)').matches,
+    prefersDark: matchMedia('(prefers-color-scheme: dark)').matches,
+    prefersReducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
+    forcedColors: matchMedia('(forced-colors: active)').matches,
+  };
   return {
+    ...doc,
     platform: nav.platform,
     userAgent: nav.userAgent,
     uaDataPlatform: nav.userAgentData?.platform ?? null,

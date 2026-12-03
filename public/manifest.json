@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "CrossOS Viewer",
   "short_name": "CrossOS",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "View your web app as it behaves on macOS or Windows.",
   "minimum_chrome_version": "125",
   "permissions": ["debugger", "storage", "tabs"],

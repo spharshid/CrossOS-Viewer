@@ -12,14 +12,30 @@ export interface OverrideSet {
   ua: UserAgentOverride;
   timezone: string | null;
   icuLocale: string | null;
+  /** Emulation.setDeviceMetricsOverride params; only for the top-level page (iframes inherit it). */
+  metrics: object | null;
+  /** Emulation.setEmulatedMedia features. */
+  media: { name: string; value: string }[] | null;
+  /** Script injected into every new document (e.g. classic scrollbars on an overlay host). */
+  documentScript: string | null;
+  /**
+   * Overlay scrollbars for cross-site iframes: they don't inherit the page's scrollbarType, so their
+   * scrollbars are hidden instead (same 0 px layout, but not drawn while scrolling).
+   */
+  hideFrameScrollbars: boolean;
 }
+
+const DOCUMENT_TARGETS = new Set(['page', 'iframe']);
 
 export function send<T = unknown>(target: Target, method: string, params?: object): Promise<T> {
   return chrome.debugger.sendCommand(target, method, params) as Promise<T>;
 }
 
 function message(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
+  const raw = e instanceof Error ? e.message : String(e);
+  // Chrome 158 (and possibly earlier) restricts some Emulation commands to DevTools itself (SPIKES finding 8).
+  if (/only available to trusted clients/i.test(raw)) return 'This Chrome version does not let extensions change this setting.';
+  return raw;
 }
 
 /**
@@ -50,6 +66,35 @@ export async function applyOverrides(target: Target, set: OverrideSet, targetTyp
       await send(target, 'Emulation.setLocaleOverride', { locale: set.icuLocale });
     } catch (e) {
       errors.locale = message(e);
+    }
+  }
+  if (set.metrics && targetType === 'page') {
+    try {
+      await send(target, 'Emulation.setDeviceMetricsOverride', set.metrics);
+    } catch (e) {
+      errors.geometry = message(e);
+    }
+  }
+  if (set.hideFrameScrollbars && targetType === 'iframe') {
+    try {
+      await send(target, 'Emulation.setScrollbarsHidden', { hidden: true });
+    } catch (e) {
+      errors.scrollbars = message(e);
+    }
+  }
+  // Workers have no documents: media queries and page scripts only apply to pages and frames.
+  if (set.media && DOCUMENT_TARGETS.has(targetType)) {
+    try {
+      await send(target, 'Emulation.setEmulatedMedia', { features: set.media });
+    } catch (e) {
+      errors.display = message(e);
+    }
+  }
+  if (set.documentScript && DOCUMENT_TARGETS.has(targetType)) {
+    try {
+      await send(target, 'Page.addScriptToEvaluateOnNewDocument', { source: set.documentScript, runImmediately: true });
+    } catch (e) {
+      errors.scrollbars = message(e);
     }
   }
   if (targetType !== 'page' && Object.keys(errors).length) {

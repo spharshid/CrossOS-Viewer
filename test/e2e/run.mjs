@@ -28,6 +28,8 @@ const browser = await puppeteer.launch({
   executablePath: process.env.CHROME_PATH ?? '/usr/bin/google-chrome',
   headless: process.env.HEADFUL ? false : true,
   defaultViewport: null,
+  // Puppeteer hides scrollbars by default; keep the host's real (classic) scrollbars so they can be measured.
+  ignoreDefaultArgs: ['--hide-scrollbars'],
   args: [`--disable-extensions-except=${dist}`, `--load-extension=${dist}`, '--no-first-run', '--no-default-browser-check', '--no-sandbox'],
 });
 
@@ -46,12 +48,13 @@ try {
   await page.goto(`${BASE}/env-probe.html`, { waitUntil: 'load' });
   const p0 = (await page.evaluate(() => window.__probe)).main;
   const hostPlatform = p0.env.platform;
+  console.log(`  ℹ host: ${p0.env.innerWidth}×${p0.env.innerHeight} @${p0.env.devicePixelRatio}x, scrollbar ${p0.env.scrollbarWidth}px, Chrome ${(await browser.version())}`);
   check(hostPlatform !== 'MacIntel', "navigator.platform is the host's", hostPlatform);
 
-  // ---------------------------------------------------------------- 2. macOS on the page, iframe, worker, headers
-  console.log('\n2. macOS 14 (main page, cross-site iframe, worker, request headers)');
+  // ---------------------------------------------------------------- 2. MacBook Pro 14 on the page, iframe, worker, headers
+  console.log('\n2. MacBook Pro 14 (main page, cross-site iframe, worker, request headers, geometry)');
   const tabId = await tabIdOf(`${BASE}/env-probe.html`);
-  const state = await apply(tabId, { identityPresetId: 'mac-14-arm', autoReload: false });
+  const state = await apply(tabId, { presetId: 'mbp-14', autoReload: false });
   check(Object.keys(state.errors).length === 0, 'applied without errors', JSON.stringify(state.errors));
   await page.reload({ waitUntil: 'load' });
   const probe = await page.evaluate(() => window.__probe);
@@ -60,11 +63,18 @@ try {
   check(m.env.earlyPlatform === 'MacIntel', 'inline <head> script already sees MacIntel (no race)', m.env.earlyPlatform);
   check(/Macintosh; Intel Mac OS X 10_15_7/.test(m.env.userAgent), 'navigator.userAgent is the macOS UA');
   check(m.env.uaDataPlatform === 'macOS', 'userAgentData.platform = macOS', m.env.uaDataPlatform);
-  check(m.env.platformVersion === '14.5.0' && m.env.architecture === 'arm', 'high-entropy hints = 14.5.0 / arm', `${m.env.platformVersion}/${m.env.architecture}`);
+  check(m.env.platformVersion === '15.1.0' && m.env.architecture === 'arm', 'high-entropy hints = 15.1.0 / arm', `${m.env.platformVersion}/${m.env.architecture}`);
+  check(m.env.innerWidth === 1512 && m.env.innerHeight === 855, 'viewport = 1512×855', `${m.env.innerWidth}×${m.env.innerHeight}`);
+  check(m.env.screenWidth === 1512 && m.env.screenHeight === 982, 'screen = 1512×982', `${m.env.screenWidth}×${m.env.screenHeight}`);
+  check(m.env.devicePixelRatio === 2, 'devicePixelRatio = 2', m.env.devicePixelRatio);
+  check(m.env.mqMinWidth1440 === true, '@media (min-width: 1440px) matches');
+  check(m.env.scrollbarWidth === 0, 'overlay scrollbars take no layout space (S2)', m.env.scrollbarWidth);
+  console.log(`  ℹ fit-to-window scale: ${state.scale}`);
   check(/Macintosh/.test(m.headers['user-agent']), 'User-Agent header is macOS');
   check(m.headers['sec-ch-ua-platform'] === '"macOS"', 'Sec-CH-UA-Platform header = "macOS"', m.headers['sec-ch-ua-platform']);
   const f = probe.frame;
   check(f.env.platform === 'MacIntel', 'cross-site iframe: navigator.platform = MacIntel', f.env.platform);
+  check(f.env.scrollbarWidth === 0, 'cross-site iframe: scrollbars take no layout space', f.env.scrollbarWidth);
   check(f.headers?.['sec-ch-ua-platform'] === '"macOS"', 'cross-site iframe: request header platform = "macOS"', f.headers?.['sec-ch-ua-platform']);
   const w = probe.worker;
   check(w.env.platform === 'MacIntel', 'worker: navigator.platform = MacIntel', w.env.platform);
@@ -86,31 +96,47 @@ try {
   await popup.screenshot({ path: path.join(outDir, 'popup-active.png'), fullPage: true });
   await popup.close();
 
-  // ---------------------------------------------------------------- 4. Re-apply as Windows
-  console.log('\n4. Re-apply as Windows 11');
-  const s2 = await apply(tabId, { identityPresetId: 'win-11-x64', autoReload: false });
+  // ---------------------------------------------------------------- 4. Re-apply as a Windows laptop
+  console.log('\n4. Re-apply as Windows laptop 14" FHD @150%');
+  const s2 = await apply(tabId, { presetId: 'win-14-fhd-150', autoReload: false });
   await page.reload({ waitUntil: 'load' });
   const p2 = (await page.evaluate(() => window.__probe)).main;
   check(p2.env.platform === 'Win32', 'navigator.platform = Win32', p2.env.platform);
   check(p2.env.platformVersion === '15.0.0', 'platformVersion = 15.0.0 (Windows 11)', p2.env.platformVersion);
   check(p2.headers['sec-ch-ua-platform'] === '"Windows"', 'Sec-CH-UA-Platform = "Windows"');
+  check(p2.env.innerWidth === 1280 && p2.env.screenWidth === 1280 && p2.env.devicePixelRatio === 1.5, 'viewport 1280, screen 1280, DPR 1.5', `${p2.env.innerWidth} ${p2.env.screenWidth} ${p2.env.devicePixelRatio}`);
+  check(p2.env.mqMinWidth1440 === false, '@media (min-width: 1440px) no longer matches');
+  check(p2.env.scrollbarWidth > 0, 'classic scrollbars take layout space', p2.env.scrollbarWidth);
+  const f2 = (await page.evaluate(() => window.__probe)).frame;
+  check(f2.env.scrollbarWidth > 0, 'cross-site iframe: classic scrollbars again (no stale hidden state)', f2.env.scrollbarWidth);
   check(Object.keys(s2.errors).length === 0, 'no errors on re-apply', JSON.stringify(s2.errors));
 
-  // ---------------------------------------------------------------- 5. Profile with a regional layer
-  // Captured/imported profiles (M3) carry the other machine's timezone, locale and clock.
-  console.log('\n5. macOS profile with regional layer: Asia/Tokyo / en-GB / 12-hour');
-  const s3 = await apply(tabId, { identityPresetId: 'mac-15-arm', regional: { timezone: 'Asia/Tokyo', locale: 'en-GB', hourCycle: 'h12' }, autoReload: false });
-  check(Object.keys(s3.errors).length === 0, 'all layers applied without errors', JSON.stringify(s3.errors));
+  // ---------------------------------------------------------------- 5. Profile with regional + display layers
+  // Captured/imported profiles (M3) carry the other machine's timezone, locale, clock and display settings.
+  console.log('\n5. macOS profile with regional + display layers: Asia/Tokyo / en-GB / 12-hour, dark, reduced motion, forced colors');
+  const display = { colorScheme: 'dark', reducedMotion: 'reduce', forcedColors: 'active' };
+  const s3 = await apply(tabId, { presetId: 'mbp-14', regional: { timezone: 'Asia/Tokyo', locale: 'en-GB', hourCycle: 'h12' }, display, autoReload: false });
+  // Chrome 158 rejects timezone/locale overrides from extensions (SPIKES finding 8): the layer must then be
+  // reported as an error while every other layer still applies.
+  const regionalBlocked = /does not let extensions/.test(`${s3.errors.timezone} ${s3.errors.locale}`);
+  const otherErrors = Object.keys(s3.errors).filter((k) => !(regionalBlocked && (k === 'timezone' || k === 'locale')));
+  check(otherErrors.length === 0, 'all other layers applied without errors', JSON.stringify(s3.errors));
   await page.reload({ waitUntil: 'load' });
   const rp = await page.evaluate(() => window.__probe);
   check(rp.main.env.platform === 'MacIntel', 'identity still macOS', rp.main.env.platform);
-  check(rp.main.env.timeZone === 'Asia/Tokyo', 'Intl timezone = Asia/Tokyo', rp.main.env.timeZone);
-  check(rp.main.env.intlLocale === 'en-GB-u-hc-h12' && rp.main.env.hourCycle === 'h12', 'Intl locale en-GB with 12-hour clock', `${rp.main.env.intlLocale} ${rp.main.env.hourCycle}`);
-  check(rp.main.env.sampleDate.startsWith('18/11/2026') && /3:30:00\s?pm/i.test(rp.main.env.sampleDate), 'dates format as en-GB 12-hour', rp.main.env.sampleDate);
   check(rp.main.env.language === 'en-GB', 'navigator.language = en-GB', rp.main.env.language);
   check(rp.main.headers['accept-language'] === 'en-GB,en;q=0.9', 'Accept-Language header = en-GB', rp.main.headers['accept-language']);
-  check(rp.frame.env.timeZone === 'Asia/Tokyo', 'cross-site iframe: timezone = Asia/Tokyo', rp.frame.env.timeZone);
-  check(rp.worker.env.timeZone === 'Asia/Tokyo' && String(rp.worker.env.intlLocale).startsWith('en-GB'), 'worker: timezone and locale applied', `${rp.worker.env.timeZone} ${rp.worker.env.intlLocale}`);
+  check(rp.main.env.prefersDark && rp.main.env.prefersReducedMotion && rp.main.env.forcedColors, 'media queries: dark, reduced motion, forced colors', JSON.stringify({ dark: rp.main.env.prefersDark, motion: rp.main.env.prefersReducedMotion, forced: rp.main.env.forcedColors }));
+  check(rp.frame.env.prefersDark === true, 'cross-site iframe: prefers-color-scheme dark', rp.frame.env.prefersDark);
+  if (regionalBlocked) {
+    console.log(`  ⚠ timezone/locale overrides rejected by this Chrome; reported to the user as: "${s3.errors.timezone}"`);
+  } else {
+    check(rp.main.env.timeZone === 'Asia/Tokyo', 'Intl timezone = Asia/Tokyo', rp.main.env.timeZone);
+    check(rp.main.env.intlLocale === 'en-GB-u-hc-h12' && rp.main.env.hourCycle === 'h12', 'Intl locale en-GB with 12-hour clock', `${rp.main.env.intlLocale} ${rp.main.env.hourCycle}`);
+    check(rp.main.env.sampleDate.startsWith('18/11/2026') && /3:30:00\s?pm/i.test(rp.main.env.sampleDate), 'dates format as en-GB 12-hour', rp.main.env.sampleDate);
+    check(rp.frame.env.timeZone === 'Asia/Tokyo', 'cross-site iframe: timezone = Asia/Tokyo', rp.frame.env.timeZone);
+    check(rp.worker.env.timeZone === 'Asia/Tokyo' && String(rp.worker.env.intlLocale).startsWith('en-GB'), 'worker: timezone and locale applied', `${rp.worker.env.timeZone} ${rp.worker.env.intlLocale}`);
+  }
 
   // ---------------------------------------------------------------- 6. Stop restores the host
   console.log('\n6. Stop restores the host environment');
@@ -119,6 +145,8 @@ try {
   const p3 = (await page.evaluate(() => window.__probe)).main;
   check(p3.env.platform === hostPlatform, 'navigator.platform back to host', p3.env.platform);
   check(p3.env.timeZone === p0.env.timeZone, 'timezone back to host', p3.env.timeZone);
+  check(p3.env.innerWidth === p0.env.innerWidth && p3.env.devicePixelRatio === p0.env.devicePixelRatio, 'viewport and DPR back to host', `${p3.env.innerWidth} ${p3.env.devicePixelRatio}`);
+  check(p3.env.prefersDark === p0.env.prefersDark, 'colour scheme back to host');
   const after = await sw.evaluate((id) => globalThis.__crossos.getStatus(id), tabId);
   check(after.state === null, 'extension debugger session closed and state cleared');
 } catch (e) {

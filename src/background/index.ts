@@ -1,7 +1,7 @@
 // Service worker entry. All listeners are registered synchronously at top level (MV3 requirement).
 import type { ApplyResponse, Message } from '../shared/types';
 import { updateBadge } from './badge';
-import { applySimulation, getStatus, onChildAttached, onDebuggerDetached, stopSimulation } from './controller';
+import { applySimulation, getStatus, onChildAttached, onDebuggerDetached, onWindowResized, stopSimulation } from './controller';
 import { isAttached } from './engine-cdp';
 import { allTabStates, getTabState, removeTabState } from './state';
 
@@ -34,6 +34,11 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
 
 chrome.debugger.onDetach.addListener((source, reason) => {
   void onDebuggerDetached(source, reason);
+});
+
+// Keep the emulated viewport fitted to the tab when the window is resized.
+chrome.windows.onBoundsChanged.addListener((window) => {
+  if (window.id !== undefined) void onWindowResized(window.id);
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {

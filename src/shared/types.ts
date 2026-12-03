@@ -13,6 +13,28 @@ export interface IdentityPreset {
   bitness: '64' | '32';
 }
 
+export interface Size { width: number; height: number }
+
+/** Screen geometry in CSS px. `viewport` is the page area of a maximised Chrome window. */
+export interface Geometry {
+  screen: Size;
+  viewport: Size;
+  /** Device pixel ratio (display scaling): 2 on Retina, 1.25/1.5/2 for Windows 125/150/200%. */
+  dpr: number;
+}
+
+/** `overlay` takes no layout space (Mac with trackpad); `classic` takes ~15 px (Windows). */
+export type ScrollbarMode = 'overlay' | 'classic';
+
+/**
+ * A built-in machine profile: OS identity plus what the OS and typical hardware decide.
+ * Per-machine user settings (regional, display) are not part of it; they come from captured profiles.
+ */
+export interface MachinePreset extends IdentityPreset {
+  geometry: Geometry;
+  scrollbars: ScrollbarMode;
+}
+
 export type HourCycle = 'h12' | 'h23';
 
 /**
@@ -29,18 +51,32 @@ export interface RegionalSettings {
   hourCycle: HourCycle | null;
 }
 
+/**
+ * Display layer of a machine profile: per-machine accessibility/appearance settings, so like the
+ * regional layer they come only from captured/imported profiles (M3). A null field keeps this machine's value.
+ */
+export interface DisplaySettings {
+  colorScheme: 'light' | 'dark' | null;
+  reducedMotion: 'reduce' | 'no-preference' | null;
+  /** Windows high-contrast themes. */
+  forcedColors: 'active' | 'none' | null;
+}
+
 /** What the popup asks the service worker to apply to a tab. */
 export interface SimulationRequest {
-  identityPresetId: string;
+  presetId: string;
   /** From a machine profile; absent/null = keep this machine's regional settings. */
   regional?: RegionalSettings | null;
+  /** From a machine profile; absent/null = keep this machine's display settings. */
+  display?: DisplaySettings | null;
   autoReload: boolean;
 }
 
 /** Concrete values applied to a tab, after validation and canonicalisation. */
 export interface ResolvedSimulation {
-  identity: IdentityPreset;
+  preset: MachinePreset;
   regional: RegionalSettings | null;
+  display: DisplaySettings | null;
 }
 
 /** Per-tab state persisted in chrome.storage.session. */
@@ -49,6 +85,8 @@ export interface TabState {
   request: SimulationRequest;
   resolved: ResolvedSimulation;
   appliedAt: number;
+  /** Zoom used to fit the emulated viewport into the real tab (1 = 100%). */
+  scale: number;
   /** Errors per layer on the main page target, e.g. { identity: "..." }. Empty = all good. */
   errors: Record<string, string>;
   /** Child targets (OOPIF iframes, workers) that got the profile, and failures per type. */
@@ -66,7 +104,7 @@ export interface HostInfo {
 export interface StatusResponse {
   state: TabState | null;
   host: HostInfo;
-  presets: IdentityPreset[];
+  presets: MachinePreset[];
   lastStop: { reason: string; at: number } | null;
   canAttach: boolean;
   cannotAttachReason?: string;
