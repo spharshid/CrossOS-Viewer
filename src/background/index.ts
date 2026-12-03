@@ -90,5 +90,3 @@ void (async () => {
   await reconcileGlobals((tabId) => isAttached(tabId));
 })();
 
-// Test hook used by the end-to-end tests (test/e2e). Harmless in normal use.
-(globalThis as Record<string, unknown>).__crossos = { applySimulation, stopSimulation, getStatus, saveProfile, getAllProfiles, diagnoseTab };

@@ -9,7 +9,7 @@ import { resolveDisplay, resolveRegional } from '../shared/profile';
 import { regionalPatchScript } from '../shared/regional-patch';
 import type { DiagnoseResponse, HostInfo, MachineProfile, ResolvedSimulation, SimulationRequest, StatusResponse, TabState } from '../shared/types';
 import { updateBadge } from './badge';
-import { type OverrideSet, applyOverrides, attach, detach, enableAutoAttach, isAttached, send, type Target } from './engine-cdp';
+import { type OverrideSet, applyOverrides, attach, detach, enableAutoAttach, isAttached, isTargetGone, send, type Target } from './engine-cdp';
 import { applyGlobals, getGlobals, releaseGlobals } from './globals';
 import { getAllProfiles } from './profiles';
 import { clearLastStop, getLastStop, getTabState, recordStop, removeTabState, setTabState } from './state';
@@ -173,7 +173,7 @@ export async function onChildAttached(source: Target, params: { sessionId: strin
       try { await enableAutoAttach(child); } catch { /* target has no Target domain */ }
     }
     state.children.attached[type] = (state.children.attached[type] ?? 0) + 1;
-    for (const [layer, err] of Object.entries(errs)) state.children.failures[`${type}.${layer}`] = err;
+    for (const [layer, err] of Object.entries(errs)) if (!isTargetGone(err)) state.children.failures[`${type}.${layer}`] = err;
     await setTabState(state);
   } catch (e) {
     console.warn('[CrossOS] child attach failed', type, e);

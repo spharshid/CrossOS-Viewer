@@ -1,5 +1,7 @@
 // Build script: bundles the extension into dist/ (load dist/ via chrome://extensions → Load unpacked).
-// Usage: node scripts/build.mjs [--watch]
+// Usage: node scripts/build.mjs [--watch | --release]
+//   --release: the Chrome Web Store build: the service worker entry is index.ts instead of
+//              e2e-entry.ts, so the end-to-end test hook is not in the package (see scripts/zip.mjs).
 import * as esbuild from 'esbuild';
 import { cp, mkdir, rm } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
@@ -8,6 +10,7 @@ import path from 'node:path';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dist = path.join(root, 'dist');
 const watch = process.argv.includes('--watch');
+const release = process.argv.includes('--release');
 
 async function copyStatic() {
   await mkdir(dist, { recursive: true });
@@ -39,7 +42,7 @@ const common = {
 };
 
 const builds = [
-  { ...common, entryPoints: [path.join(root, 'src/background/index.ts')], outfile: path.join(dist, 'background.js'), format: 'esm' },
+  { ...common, entryPoints: [path.join(root, `src/background/${release ? 'index' : 'e2e-entry'}.ts`)], outfile: path.join(dist, 'background.js'), format: 'esm' },
   { ...common, entryPoints: [path.join(root, 'src/popup/popup.ts')], outfile: path.join(dist, 'popup.js'), format: 'iife' },
   { ...common, entryPoints: [path.join(root, 'src/options/options.ts')], outfile: path.join(dist, 'options.js'), format: 'iife' },
   { ...common, entryPoints: [path.join(root, 'src/panel/panel.ts')], outfile: path.join(dist, 'panel.js'), format: 'iife' },
@@ -63,5 +66,5 @@ if (watch) {
   console.log('Watching for changes… (reload the extension in chrome://extensions after background changes)');
 } else {
   await Promise.all(builds.map((b) => esbuild.build(b)));
-  console.log(`Built to ${path.relative(process.cwd(), dist) || 'dist'}/`);
+  console.log(`Built to ${path.relative(process.cwd(), dist) || 'dist'}/${release ? ' (release)' : ''}`);
 }

@@ -112,6 +112,18 @@ CHROME_PATH="<path-to-chrome>" npm run test:e2e
 ```
 Screenshots and the probe JSON go to `test/e2e/output/`. On Windows, run the commands from a path with an uppercase drive letter (`D:\…`); from `d:\…` Vitest loads twice and every suite fails.
 
+## Publish to the Chrome Web Store
+
+```bash
+npm run release        # store build (no test hook) → release/crossos-viewer-<version>.zip
+CHROME_PATH="<path-to-chrome>" npm run store-assets   # screenshots + promo tile → release/store/
+```
+Listing texts, permission justifications and dashboard answers: [docs/STORE.md](docs/STORE.md). Privacy policy: [docs/PRIVACY.md](docs/PRIVACY.md). Raise `version` in `public/manifest.json` and `package.json` before every upload.
+
+## Author
+
+S P Harshid Dev · [sp.harshid@gmail.com](mailto:sp.harshid@gmail.com)
+
 ## Project layout
 
 ```

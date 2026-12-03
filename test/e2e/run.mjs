@@ -239,6 +239,8 @@ try {
   const popup3 = await browser.newPage();
   await popup3.goto(`chrome-extension://${extensionId}/popup.html?tabId=${tabId}`, { waitUntil: 'networkidle0' });
   check((await popup3.$eval('#fallback', (el) => !el.hidden)) === s3.fallbacks.includes('regional'), 'popup explains the JavaScript fallback when it is used');
+  const warningsShown = await popup3.$eval('#warnings', (el) => (el.hidden ? '' : el.textContent));
+  check(!warningsShown, 'no warnings after re-apply + reload (iframes replaced mid-setup are not failures)', warningsShown);
   const globalsNote = await popup3.$eval('#globals', (el) => (el.hidden ? '' : el.textContent));
   check(/minimum font size/.test(globalsNote) && /CrossOS Test Dummy/.test(globalsNote) && /Grammarly/.test(globalsNote), 'popup lists browser-wide changes, disabled and missing extensions', globalsNote);
 

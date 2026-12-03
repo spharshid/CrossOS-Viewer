@@ -38,11 +38,21 @@ export function send<T = unknown>(target: Target, method: string, params?: objec
   return chrome.debugger.sendCommand(target, method, params) as Promise<T>;
 }
 
+/** chrome.debugger errors are JSON ({"code":…,"message":…}); keep just the message. */
 function message(e: unknown): string {
-  const raw = e instanceof Error ? e.message : String(e);
+  let raw = e instanceof Error ? e.message : String(e);
+  try { raw = (JSON.parse(raw) as { message?: string }).message ?? raw; } catch { /* plain text */ }
   // Chrome 158 (and possibly earlier) restricts some Emulation commands to DevTools itself (SPIKES finding 8).
   if (/only available to trusted clients/i.test(raw)) return 'This Chrome version does not let extensions change this setting.';
   return raw;
+}
+
+/**
+ * The target went away while it was being configured (a reload or navigation replaced the iframe or
+ * worker). Nothing is lost: its replacement is attached and configured again (SPIKES finding 23).
+ */
+export function isTargetGone(error: string): boolean {
+  return /Session with given id not found|No target with given id|Target closed|Cannot find context/i.test(error);
 }
 
 /** Runs a script before any page/worker script: on every new document, or right away in a paused worker. */
