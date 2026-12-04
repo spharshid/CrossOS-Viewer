@@ -99,8 +99,6 @@ export async function applySimulation(tabId: number, request: SimulationRequest)
   if (blocked) throw new Error(blocked);
 
   const resolved = resolveRequest(request, await getAllProfiles());
-  const fit = fitToWindow(resolved.preset.geometry, tabSize(tab));
-  const set = overrideSetFor(resolved, await getBrowserInfo(), (await getHostInfo()).locale, fit, chrome.runtime.getURL('fonts/'));
 
   // Re-applying starts from a clean session so no stale override survives.
   if (await isAttached(tabId)) await detach(tabId);
@@ -113,6 +111,10 @@ export async function applySimulation(tabId: number, request: SimulationRequest)
       : msg);
   }
 
+  // Measure the tab only now: attaching shows Chrome's "started debugging" bar, which takes ~56 px
+  // off the page area. Measured before, the bottom of the emulated page was hidden (SPIKES finding 24).
+  const fit = fitToWindow(resolved.preset.geometry, tabSize(await chrome.tabs.get(tabId)));
+  const set = overrideSetFor(resolved, await getBrowserInfo(), (await getHostInfo()).locale, fit, chrome.runtime.getURL('fonts/'));
   const { errors, fallbacks } = await applyOverrides({ tabId }, set);
   // Settings Chrome only allows browser-wide: in effect until Stop.
   for (const [name, err] of Object.entries(await applyGlobals(tabId, request.profileId, resolved.browser))) errors[`browser.${name}`] = err;
@@ -184,24 +186,31 @@ export async function onChildAttached(source: Target, params: { sessionId: strin
   }
 }
 
-/** The browser window was resized: re-fit the emulated page of every simulated tab in it (FR-3.2). */
-export async function onWindowResized(windowId: number): Promise<void> {
-  for (const tab of await chrome.tabs.query({ windowId })) {
-    if (tab.id === undefined) continue;
-    const state = await getTabState(tab.id);
-    if (!state) continue;
-    const { preset } = state.resolved;
-    const fit = fitToWindow(preset.geometry, tabSize(tab));
-    if (fit.scale === state.fit.scale && fit.viewport.height === state.fit.viewport.height) continue;
-    try {
-      await send({ tabId: tab.id }, 'Emulation.setDeviceMetricsOverride', deviceMetricsFor(preset.geometry, preset.scrollbars, fit));
-      state.fit = fit;
-      await setTabState(state);
-      await updateBadge(tab.id, state);
-    } catch {
-      // Debugger detached in the meantime.
-    }
+/**
+ * Re-fits the emulated page to the tab's current page area (FR-3.2). Called on window resize, and when
+ * the page area can change without a resize: Chrome's debugging bar appearing or going away (another
+ * tab started or stopped), the tab being activated or finishing a load.
+ */
+export async function refitTab(tab: chrome.tabs.Tab): Promise<void> {
+  if (tab.id === undefined) return;
+  const state = await getTabState(tab.id);
+  if (!state) return;
+  const { preset } = state.resolved;
+  const fit = fitToWindow(preset.geometry, tabSize(tab));
+  if (fit.scale === state.fit.scale && fit.viewport.height === state.fit.viewport.height) return;
+  try {
+    await send({ tabId: tab.id }, 'Emulation.setDeviceMetricsOverride', deviceMetricsFor(preset.geometry, preset.scrollbars, fit));
+    state.fit = fit;
+    await setTabState(state);
+    await updateBadge(tab.id, state);
+  } catch {
+    // Debugger detached in the meantime.
   }
+}
+
+/** The browser window was resized: re-fit every simulated tab in it. */
+export async function onWindowResized(windowId: number): Promise<void> {
+  for (const tab of await chrome.tabs.query({ windowId })) await refitTab(tab);
 }
 
 // ---------------------------------------------------------------- popups inherit the profile (FR-1.4)

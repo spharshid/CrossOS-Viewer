@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "CrossOS Viewer",
   "short_name": "CrossOS",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "View your web app as it behaves on macOS or Windows: OS, screen, scrollbars, fonts, keyboard, timezone and more.",
   "homepage_url": "https://github.com/spharshid/CrossOS-Viewer",
   "minimum_chrome_version": "125",

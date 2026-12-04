@@ -2,7 +2,7 @@
 import type { ApplyResponse, Message, ProfileResponse } from '../shared/types';
 import { updateBadge } from './badge';
 import {
-  applySimulation, diagnoseTab, forgetTab, getStatus, onChildAttached, onDebuggerDetached, onTabCreated, onTabUpdatedForInherit, onWindowResized, stopSimulation,
+  applySimulation, diagnoseTab, forgetTab, getStatus, onChildAttached, onDebuggerDetached, onTabCreated, onTabUpdatedForInherit, onWindowResized, refitTab, stopSimulation,
 } from './controller';
 import { isAttached } from './engine-cdp';
 import { reconcileGlobals, releaseGlobals } from './globals';
@@ -71,7 +71,13 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   void releaseGlobals(tabId);
 });
 
+// The page area also changes when Chrome's debugging bar comes or goes; re-check it when it matters.
+chrome.tabs.onActivated.addListener(({ tabId }) => {
+  void chrome.tabs.get(tabId).then(refitTab, () => undefined);
+});
+
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  if (changeInfo.status === 'complete') void refitTab(tab);
   void onTabUpdatedForInherit(tabId, changeInfo, tab);
   // Keep the per-tab badge in place across navigations.
   if (changeInfo.status !== 'loading') return;
